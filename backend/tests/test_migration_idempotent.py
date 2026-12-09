@@ -147,3 +147,39 @@ def test_fresh_migration_built_db_upgrades_cleanly(tmp_path):
     assert "b9d2f4a1c8e6" in _current_revision(db_path)
     cols = {c["name"] for c in inspect(create_engine(f"sqlite:///{db_path}")).get_columns("orders")}
     assert {"payment_method", "phone", "delivery_zone", "checkout_id"} <= cols
+
+
+def test_resume_after_partial_ddl_failure(tmp_path):
+    """v7.40 regression: Render/TiDB deploy died inside c9d8e7f6a5b4
+    after delivery_partners was created (MySQL DDL is
+    non-transactional), leaving alembic_version at 84706b726003 with
+    the table pre-existing. Resuming `upgrade head` from exactly that
+    state must pass, and re-running must be a no-op."""
+    db_path = tmp_path / "resume.db"
+    up = _alembic(db_path, "upgrade", "84706b726003")
+    assert up.returncode == 0, up.stdout + up.stderr
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE delivery_partners ("
+            "id INTEGER NOT NULL, name VARCHAR(100) NOT NULL, "
+            "slug VARCHAR(80) NOT NULL, website VARCHAR(200), "
+            "coverage VARCHAR(200) NOT NULL, base_fee FLOAT, "
+            "per_kg_fee FLOAT, cod_fee FLOAT, "
+            "cod_supported BOOLEAN NOT NULL, is_active BOOLEAN NOT NULL, "
+            "created_at DATETIME NOT NULL, PRIMARY KEY (id), UNIQUE (slug))"))
+        conn.execute(text(
+            "CREATE INDEX ix_delivery_partners_id ON delivery_partners (id)"))
+        conn.execute(text(
+            "CREATE INDEX ix_delivery_partners_slug ON delivery_partners (slug)"))
+    engine.dispose()
+    upgrade = _alembic(db_path, "upgrade", "head")
+    assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+    assert "b9d2f4a1c8e6" in _current_revision(db_path)
+    again = _alembic(db_path, "upgrade", "head")
+    assert again.returncode == 0, again.stdout + again.stderr
+    cols = {c["name"] for c in inspect(
+        create_engine(f"sqlite:///{db_path}")).get_columns("orders")}
+    assert {"delivery_partner_id", "tracking_id", "delivery_fee",
+            "payment_method", "phone", "delivery_zone",
+            "checkout_id"} <= cols

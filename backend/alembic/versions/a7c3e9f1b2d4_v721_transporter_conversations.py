@@ -54,6 +54,31 @@ def upgrade() -> None:
         # there. Re-adding a column crashes the batch copy on SQLite
         # and errors as a duplicate column on MySQL — skip it.
         return
+    if bind.dialect.name != 'sqlite':
+        # v7.40: batch recreate DROPs the table on MySQL/TiDB, refused
+        # while chat_messages reference chat_conversations (error
+        # 3730) — plain ALTERs there. FKs guarded by inspector so a
+        # partial-DDL retry does not re-create them.
+        fk_names = {fk["name"] for fk in
+                    sa.inspect(bind).get_foreign_keys("chat_conversations")}
+        if "transporter_id" in new_cols:
+            op.add_column("chat_conversations",
+                          sa.Column("transporter_id", sa.Integer(), nullable=True))
+        if "fk_chat_conversations_transporter_id" not in fk_names:
+            op.create_foreign_key("fk_chat_conversations_transporter_id",
+                                  "chat_conversations", "users",
+                                  ["transporter_id"], ["id"])
+        if "order_id" in new_cols:
+            op.add_column("chat_conversations",
+                          sa.Column("order_id", sa.Integer(), nullable=True))
+        if "fk_chat_conversations_order_id" not in fk_names:
+            op.create_foreign_key("fk_chat_conversations_order_id",
+                                  "chat_conversations", "orders",
+                                  ["order_id"], ["id"])
+        for name in nullable_fixes:
+            op.alter_column("chat_conversations", name,
+                            existing_type=sa.Integer(), nullable=True)
+        return
     # The two new foreign keys MUST be named: SQLite batch mode copies
     # the whole table when a column changes, and the copy re-adds every
     # constraint — an unnamed one raises "ValueError: Constraint must
@@ -82,6 +107,23 @@ def downgrade() -> None:
     bind = op.get_bind()
     cols = _columns(bind, "chat_conversations")
     if "transporter_id" not in cols and "order_id" not in cols:
+        return
+    if bind.dialect.name != 'sqlite':
+        fk_names = {fk["name"] for fk in
+                    sa.inspect(bind).get_foreign_keys("chat_conversations")}
+        for fk in ("fk_chat_conversations_transporter_id",
+                   "fk_chat_conversations_order_id"):
+            if fk in fk_names:
+                op.drop_constraint(fk, "chat_conversations",
+                                   type_="foreignkey")
+        if "transporter_id" in cols:
+            op.drop_column("chat_conversations", "transporter_id")
+        if "order_id" in cols:
+            op.drop_column("chat_conversations", "order_id")
+        for name in ("farmer_id", "buyer_id"):
+            if name in cols and cols[name]["nullable"]:
+                op.alter_column("chat_conversations", name,
+                                existing_type=sa.Integer(), nullable=False)
         return
     with op.batch_alter_table("chat_conversations", recreate="always") as batch_op:
         if "transporter_id" in cols:

@@ -49,13 +49,22 @@ def upgrade() -> None:
         # there. Re-adding it crashes the batch copy on SQLite and
         # errors as a duplicate column on MySQL — skip it.
         return
-    with op.batch_alter_table("orders", recreate="always") as batch_op:
-        batch_op.add_column(sa.Column('payment_method', sa.String(length=20), nullable=True))
+    # v7.40: batch recreate DROPs the table on MySQL/TiDB, refused
+    # while other tables reference orders (error 3730) — plain ALTER
+    # there, batch only on SQLite.
+    if op.get_bind().dialect.name == 'sqlite':
+        with op.batch_alter_table("orders", recreate="always") as batch_op:
+            batch_op.add_column(sa.Column('payment_method', sa.String(length=20), nullable=True))
+    else:
+        op.add_column('orders', sa.Column('payment_method', sa.String(length=20), nullable=True))
 
 
 def downgrade() -> None:
     """Downgrade schema."""
     if not _has_column(op.get_bind(), "orders", "payment_method"):
         return
-    with op.batch_alter_table("orders", recreate="always") as batch_op:
-        batch_op.drop_column('payment_method')
+    if op.get_bind().dialect.name == 'sqlite':
+        with op.batch_alter_table("orders", recreate="always") as batch_op:
+            batch_op.drop_column('payment_method')
+    else:
+        op.drop_column('orders', 'payment_method')

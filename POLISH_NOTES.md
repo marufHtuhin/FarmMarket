@@ -3160,3 +3160,24 @@ cover kora. Kono notun feature nai, shudhu SQA-r defect-gula.
   (hero/EN/FAQ/product-detail screenshot shoho).
 - **Maruf-er jonno:** FRESH folder-e extract, `farmmarket.db` +
   `.env` copy, backend restart, `npm run build` + `npm run preview`.
+
+## v7.40 — migration TiDB-safe + idempotent: Render deploy fix (9 Dec 2026)
+
+- **Problem:** v7.39 main-e merge-er por Render deploy Alembic-e fail
+  kore. c9d8e7f6a5b4 migration-e `batch_alter_table(recreate="always")`
+  MySQL/TiDB-te `DROP TABLE orders` try kore — batches table-er FK
+  (fk_2) orders-ke reference kore bole MySQL refuse kore (error 3730).
+  MySQL DDL non-transactional, tai delivery_partners table toiri hoye
+  jay, alembic_version 84706b726003-te atke thake, ar prottek retry
+  "table already exists" (1050) diye fail kore. Purono deploy tokhono
+  live chilo, data thik ache.
+- **Fix:** 84706-er porer 5-ta migration-i (c9d8, e7f3, 8f7e, a7c3,
+  b9d2) ekhon inspector-guard shoho idempotent, ar MySQL/TiDB-te
+  plain ALTER use kore — batch recreate shudhu SQLite-te. Partial
+  DDL-er por retry korleo prottek step nijer kaj hoye geche kina
+  check kore skip kore.
+- **DB-te manual SQL lagbe na:** notun code push hole container
+  start-e `alembic upgrade head` 84706 theke resume kore head
+  (b9d2f4a1c8e6) porjonto jabe, delivery_partners age thekei thakleo.
+- **Verify:** migration test 4/4 (resume-state simulation shoho:
+  84706 stamp + delivery_partners pre-create kore upgrade head).

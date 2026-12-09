@@ -96,16 +96,22 @@ def upgrade() -> None:
     missing = [c for c in ("phone", "delivery_zone", "checkout_id")
                if not _has_column(bind, "orders", c)]
     if missing:
-        # Batch mode once for all missing columns (one table copy on
-        # SQLite); columns the create_all database already has are
-        # never re-added.
-        with op.batch_alter_table("orders", recreate="always") as batch_op:
-            if "phone" in missing:
-                batch_op.add_column(sa.Column('phone', sa.String(length=20), nullable=True))
-            if "delivery_zone" in missing:
-                batch_op.add_column(sa.Column('delivery_zone', sa.String(length=20), nullable=True))
-            if "checkout_id" in missing:
-                batch_op.add_column(sa.Column('checkout_id', sa.String(length=36), nullable=True))
+        # Columns the create_all database already has are never
+        # re-added. v7.40: batch recreate DROPs the table on
+        # MySQL/TiDB, refused while other tables reference orders
+        # (error 3730) — plain ALTERs there, batch only on SQLite.
+        cols = {'phone': sa.String(length=20),
+                'delivery_zone': sa.String(length=20),
+                'checkout_id': sa.String(length=36)}
+        if bind.dialect.name == 'sqlite':
+            with op.batch_alter_table("orders", recreate="always") as batch_op:
+                for name in ("phone", "delivery_zone", "checkout_id"):
+                    if name in missing:
+                        batch_op.add_column(sa.Column(name, cols[name], nullable=True))
+        else:
+            for name in ("phone", "delivery_zone", "checkout_id"):
+                if name in missing:
+                    op.add_column('orders', sa.Column(name, cols[name], nullable=True))
     if not _has_index(bind, "orders", "ix_orders_checkout_id"):
         op.create_index("ix_orders_checkout_id", "orders", ["checkout_id"])
 
@@ -163,6 +169,10 @@ def downgrade() -> None:
     present = [c for c in ("checkout_id", "delivery_zone", "phone")
                if _has_column(bind, "orders", c)]
     if present:
-        with op.batch_alter_table("orders", recreate="always") as batch_op:
+        if bind.dialect.name == 'sqlite':
+            with op.batch_alter_table("orders", recreate="always") as batch_op:
+                for col in present:
+                    batch_op.drop_column(col)
+        else:
             for col in present:
-                batch_op.drop_column(col)
+                op.drop_column('orders', col)
