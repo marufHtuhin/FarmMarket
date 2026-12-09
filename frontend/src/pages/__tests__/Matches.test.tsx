@@ -36,7 +36,7 @@ const MATCH: Match = {
   target_price: 38,
   district: "Dhaka",
   score: 95.71,
-  reasons: ["Full quantity available", "Same district"],
+  reasons: [{ code: "full_quantity" }, { code: "same_district" }],
 };
 
 describe("Matches page (19 Nov 2026 live QA)", () => {
@@ -50,6 +50,39 @@ describe("Matches page (19 Nov 2026 live QA)", () => {
     // The real price figures keep their own labels.
     expect(screen.getByText(/Buyer budget:/)).toBeInTheDocument();
     expect(screen.getByText(/Farmer price:/)).toBeInTheDocument();
+  });
+});
+
+describe("Matches page reasons (v7.15 SQA D10)", () => {
+  it("translates reason codes instead of showing raw English strings", async () => {
+    vi.mocked(matchesApi.list).mockResolvedValue([MATCH]);
+    renderWithProviders(<MatchesPage />);
+    // The mock carries codes only — if the page rendered them raw the
+    // card would show "full_quantity" / "same_district".
+    expect(await screen.findByText(/Full quantity available/)).toBeInTheDocument();
+    expect(screen.getByText(/Same district/)).toBeInTheDocument();
+    expect(screen.queryByText("full_quantity")).not.toBeInTheDocument();
+  });
+
+  it("renders the partial-quantity reason in Bangla with the floored percent", async () => {
+    localStorage.setItem("fm_lang", "bn");
+    const partial: Match = {
+      ...MATCH,
+      reasons: [
+        { code: "product_unit_match" },
+        { code: "partial_quantity", pct: 99 },
+        { code: "price_above_budget", pct: 47 },
+        { code: "different_district" },
+      ],
+    };
+    vi.mocked(matchesApi.list).mockResolvedValue([partial]);
+    renderWithProviders(<MatchesPage />);
+    // 99% — never "100%" next to the word "আংশিক" (the backend floors
+    // the percent; the UI renders exactly what it receives).
+    expect(await screen.findByText(/আংশিক পরিমাণ: প্রয়োজনীয় পরিমাণের 99% মজুত আছে/)).toBeInTheDocument();
+    expect(screen.queryByText(/Partial quantity/)).not.toBeInTheDocument();
+    expect(screen.getByText(/দাম ক্রেতার বাজেটের চেয়ে বেশি/)).toBeInTheDocument();
+    expect(screen.getByText(/ভিন্ন জেলা/)).toBeInTheDocument();
   });
 });
 

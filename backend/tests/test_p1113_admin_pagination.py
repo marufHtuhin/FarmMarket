@@ -106,7 +106,8 @@ def test_admin_audit_logs_empty_when_nothing_logged(client, db):
     # The admin is created directly in the DB (no register call), so no
     # audit rows exist yet.
     ah = make_admin(client, db)
-    assert client.get("/api/v1/admin/audit-logs", headers=ah).json() == []
+    body = client.get("/api/v1/admin/audit-logs", headers=ah).json()
+    assert body == {"items": [], "total": 0, "page": 1, "page_size": 10}
 
 
 def test_admin_stats_empty_platform_zeros(client, db):
@@ -121,3 +122,53 @@ def test_admin_stats_empty_platform_zeros(client, db):
     # Only the admin user exists, so the activity feed has just that entry.
     assert len(stats["recent_activity"]) == 1
     assert stats["recent_activity"][0]["kind"] == "user"
+
+
+def test_admin_audit_logs_pagination_v733(client, db):
+    """v7.33 (Maruf, 8 Dec): audit log paginates server-side, 10/page
+    by default, newest first with a stable id tiebreak, actor
+    name/role preserved on every page."""
+    from datetime import datetime, timedelta
+
+    ah = make_admin(client, db)
+    admin = db.query(models.User).filter_by(email="admin@x.t").first()
+    base = datetime(2026, 12, 1, 10, 0, 0)
+    for i in range(25):
+        db.add(models.AuditLog(user_id=admin.id, action=f"act_{i:02d}",
+                               details=f"row {i}",
+                               created_at=base + timedelta(minutes=i)))
+    db.commit()
+
+    page1 = client.get("/api/v1/admin/audit-logs", headers=ah).json()
+    assert page1["total"] == 25 and page1["page"] == 1
+    assert page1["page_size"] == 10 and len(page1["items"]) == 10
+    # Newest first.
+    assert page1["items"][0]["action"] == "act_24"
+    assert page1["items"][-1]["action"] == "act_15"
+    assert page1["items"][0]["actor_name"] == "Admin"
+    assert page1["items"][0]["actor_role"] == "admin"
+
+    page3 = client.get("/api/v1/admin/audit-logs", headers=ah,
+                       params={"page": 3, "page_size": 10}).json()
+    assert len(page3["items"]) == 5
+    assert page3["items"][0]["action"] == "act_04"
+    assert page3["items"][-1]["action"] == "act_00"
+
+    # Pages are disjoint and cover everything.
+    page2 = client.get("/api/v1/admin/audit-logs", headers=ah,
+                       params={"page": 2, "page_size": 10}).json()
+    ids = ([r["id"] for r in page1["items"]]
+           + [r["id"] for r in page2["items"]]
+           + [r["id"] for r in page3["items"]])
+    assert len(set(ids)) == 25
+
+    # Past the end is an empty page, not an error; bounds are 422.
+    past = client.get("/api/v1/admin/audit-logs", headers=ah,
+                      params={"page": 99}).json()
+    assert past["total"] == 25 and past["items"] == []
+    assert client.get("/api/v1/admin/audit-logs", headers=ah,
+                      params={"page": 0}).status_code == 422
+    assert client.get("/api/v1/admin/audit-logs", headers=ah,
+                      params={"page_size": 0}).status_code == 422
+    assert client.get("/api/v1/admin/audit-logs", headers=ah,
+                      params={"page_size": 101}).status_code == 422

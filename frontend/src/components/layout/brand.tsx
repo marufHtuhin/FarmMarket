@@ -1,14 +1,32 @@
+import { Moon, Sun } from "lucide-react";
 import { useLang } from "../../i18n/LanguageContext";
+import { useTheme } from "../../contexts/ThemeContext";
+
+export function ThemeToggle() {
+  const { theme, toggleTheme } = useTheme();
+  const { t } = useLang();
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label={theme === "dark" ? t("lightMode") : t("darkMode")}
+      aria-pressed={theme === "dark"}
+      className="grid h-10 w-10 place-items-center rounded-full border border-line bg-white text-ink transition hover:border-ghorange dark:border-nightline dark:bg-nightcard dark:text-[#EDEBE3] dark:hover:border-ghorange"
+    >
+      {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+    </button>
+  );
+}
 
 export function LanguageToggle() {
-  const { lang, setLang } = useLang();
+  const { t, lang, setLang } = useLang();
   return (
-    <div className="flex rounded-full border border-line bg-white p-0.5 text-[13px] font-bold" role="group" aria-label="Language">
+    <div className="flex rounded-full border border-line bg-white p-0.5 text-[13px] font-bold dark:border-nightline dark:bg-nightcard" role="group" aria-label={t("language")}>
       <button
         type="button"
         onClick={() => setLang("bn")}
         aria-pressed={lang === "bn"}
-        className={`rounded-full px-3 py-1.5 transition ${lang === "bn" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}
+        className={`rounded-full px-3 py-1.5 transition ${lang === "bn" ? "bg-navgreen text-white dark:bg-ghorange" : "text-muted hover:text-ink dark:text-nightmuted dark:hover:text-[#EDEBE3]"}`}
       >
         বাংলা
       </button>
@@ -16,7 +34,7 @@ export function LanguageToggle() {
         type="button"
         onClick={() => setLang("en")}
         aria-pressed={lang === "en"}
-        className={`rounded-full px-3 py-1.5 transition ${lang === "en" ? "bg-forest text-white" : "text-muted hover:text-ink"}`}
+        className={`rounded-full px-3 py-1.5 transition ${lang === "en" ? "bg-navgreen text-white dark:bg-ghorange" : "text-muted hover:text-ink dark:text-nightmuted dark:hover:text-[#EDEBE3]"}`}
       >
         EN
       </button>
@@ -35,11 +53,11 @@ export function Logo({ light = false, compact = false }: { light?: boolean; comp
     <span className="flex items-center gap-2.5">
       <img src="/icon.svg" alt="" className="h-9 w-9 rounded-xl" />
       <span
-        className={`font-display text-xl font-extrabold tracking-tight ${light ? "text-white" : "text-forest"} ${
+        className={`font-display text-xl font-extrabold tracking-tight ${light ? "text-white" : "text-forest dark:text-paper"} ${
           compact ? "hidden min-[420px]:inline" : ""
         }`}
       >
-        Farm<span className="text-leaf">Market</span>
+        Farm<span className="text-ghorange">Market</span>
       </span>
     </span>
   );

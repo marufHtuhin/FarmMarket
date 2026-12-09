@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from jose import jwt
 
-from conftest import register
+from conftest import approve_product, register
 from app import models
 from app.main import _client_ip
 from app.security import SECRET_KEY, create_access_token, hash_password
@@ -31,12 +31,14 @@ def _add_product(client, headers, quantity=100, price=30):
                     json={"name": "Tomato", "quantity": quantity, "unit": "kg",
                           "price_per_unit": price, "district": "Gazipur"})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so buyers can use them
+    return pid
 
 
 def _pending_order(client, buyer_headers, pid, quantity=10):
     r = client.post("/api/v1/orders", headers=buyer_headers,
-                    json={"product_id": pid, "quantity": quantity})
+                    json={"product_id": pid, "quantity": quantity, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 200, r.text
     return r.json()["order_id"]
 
@@ -74,6 +76,62 @@ def test_login_wrong_password_401_no_enumeration(client):
     assert wrong.json()["detail"] == unknown.json()["detail"]
 
 
+def test_login_success_is_audited(client, db):
+    """SQA D9b (4 Dec): the audit log showed only login_failed rows —
+    successful logins were never recorded. Both outcomes are audited."""
+    register(client, "u@x.t", "farmer")
+    ok = client.post("/api/v1/auth/login",
+                     json={"email": "u@x.t", "password": "Passw0rd!"})
+    assert ok.status_code == 200
+    rows = db.query(models.AuditLog).filter_by(action="login_success").all()
+    assert len(rows) == 1
+    assert rows[0].user_id is not None
+    # A failed login still records login_failed alongside it.
+    client.post("/api/v1/auth/login",
+                json={"email": "u@x.t", "password": "WrongPass1!"})
+    assert db.query(models.AuditLog).filter_by(action="login_failed").count() == 1
+
+
+def test_audit_logs_endpoint_names_the_actor(client, db):
+    """D9 follow-up (v7.16): the audit page reads actor_id/actor_name,
+    but the endpoint only returned user_id — the actor column was
+    always "—". A login_success row now carries the actor's name."""
+    register(client, "u@x.t", "farmer")
+    client.post("/api/v1/auth/login",
+                json={"email": "u@x.t", "password": "Passw0rd!"})
+    admin = models.User(email="admin@x.t", name="Admin", role="admin",
+                        district="Dhaka", password_hash=hash_password("Passw0rd!"))
+    db.add(admin)
+    db.commit()
+    headers = _headers(create_access_token(admin.id))
+    rows = client.get("/api/v1/admin/audit-logs", headers=headers).json()["items"]
+    # register() also audits user_registered — pick the login row.
+    login_rows = [r for r in rows if r["action"] == "login_success"]
+    assert len(login_rows) == 1
+    assert login_rows[0]["actor_id"] is not None
+    assert login_rows[0]["actor_name"] == "User u"
+    assert login_rows[0]["user_id"] == login_rows[0]["actor_id"]
+
+
+def test_audit_logs_endpoint_returns_actor_role(client, db):
+    """v7.24: the audit-log actor column renders the stored name raw, so
+    a role-word name ("Transporter", "Admin") leaked Latin into the
+    Bangla UI. The endpoint now also returns the actor's role, so the
+    frontend can render the Bangla role label instead."""
+    register(client, "u@x.t", "farmer")
+    client.post("/api/v1/auth/login",
+                json={"email": "u@x.t", "password": "Passw0rd!"})
+    admin = models.User(email="admin@x.t", name="Admin", role="admin",
+                        district="Dhaka", password_hash=hash_password("Passw0rd!"))
+    db.add(admin)
+    db.commit()
+    headers = _headers(create_access_token(admin.id))
+    rows = client.get("/api/v1/admin/audit-logs", headers=headers).json()["items"]
+    login_rows = [r for r in rows if r["action"] == "login_success"]
+    assert len(login_rows) == 1
+    assert login_rows[0]["actor_role"] == "farmer"
+
+
 def test_password_hash_is_bcrypt_not_plaintext(client, db):
     register(client, "h@x.t", "farmer")
     row = db.query(models.User).filter_by(email="h@x.t").first()
@@ -100,10 +158,19 @@ def test_me_garbage_and_unknown_user_token_401(client):
     assert client.get("/api/v1/auth/me", headers=_headers(ghost)).status_code == 401
 
 
+def _reset_token_via_otp(client, email):
+    """Full OTP flow in dev (no mailer): forgot -> code -> verify -> token."""
+    code = client.post("/api/v1/auth/forgot-password",
+                       json={"email": email}).json()["reset_code"]
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": email, "otp": code})
+    assert r.status_code == 200, r.text
+    return r.json()["reset_token"]
+
+
 def test_reset_token_single_use(client):
     register(client, "r@x.t", "buyer")
-    r = client.post("/api/v1/auth/forgot-password", json={"email": "r@x.t"})
-    token = r.json()["reset_token"]
+    token = _reset_token_via_otp(client, "r@x.t")
     ok = client.post("/api/v1/auth/reset-password",
                      json={"token": token, "new_password": "NewPass123!"})
     assert ok.status_code == 200, ok.text
@@ -248,13 +315,13 @@ def test_direct_order_insufficient_stock_and_sold_out(client):
     b = register(client, "b@x.t", "buyer")
     pid = _add_product(client, f, quantity=10)
     over = client.post("/api/v1/orders", headers=b,
-                       json={"product_id": pid, "quantity": 11})
+                       json={"product_id": pid, "quantity": 11, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert over.status_code == 409, over.text
     assert client.post("/api/v1/orders", headers=b,
-                       json={"product_id": pid, "quantity": 10}).status_code == 200
+                       json={"product_id": pid, "quantity": 10, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).status_code == 200
     assert client.get(f"/api/v1/products/{pid}").json()["status"] == "sold"
     gone = client.post("/api/v1/orders", headers=b,
-                       json={"product_id": pid, "quantity": 1})
+                       json={"product_id": pid, "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert gone.status_code in (404, 409)
 
 
@@ -307,19 +374,31 @@ def test_assign_cannot_reassign_after_pickup(client, db):
 
 
 def test_farmer_cannot_complete_order_while_delivery_in_progress(client, db):
-    """G4: a farmer must not mark an accepted order completed while its
-    delivery is picked up or in transit — the transporter completes it by
-    marking it delivered. Completing a not-yet-picked-up order stays allowed."""
+    """G4, extended ND-5 (SQA, 4 Dec): a farmer must not mark an accepted
+    order completed while its delivery is assigned, picked up or in
+    transit — the transporter completes it by marking it delivered.
+    The old rule allowed completing a merely-assigned order, which let
+    the delivery advance afterwards and left the order "সম্পন্ন" while
+    its delivery was still "পথে আছে". Completing an order with NO
+    delivery (buyer collects) stays allowed."""
     f = register(client, "f@x.t", "farmer")
     b = register(client, "b@x.t", "buyer")
     t = register(client, "t@x.t", "transporter")
     tid = db.query(models.User).filter_by(email="t@x.t").first().id
-    # Assigned but not yet picked up: farmer may still complete.
+    # No delivery at all: farmer may still complete (buyer collects).
+    oid0 = _accepted_order(client, f, b)
+    assert client.patch(f"/api/v1/orders/{oid0}/status", headers=f,
+                        json={"status": "completed"}).status_code == 200
+    # Assigned but not yet picked up: completing is refused (ND-5) and
+    # the order stays accepted.
     oid1 = _accepted_order(client, f, b)
     assert client.patch(f"/api/v1/orders/{oid1}/assign", headers=f,
                         json={"transporter_id": tid}).status_code == 200
-    assert client.patch(f"/api/v1/orders/{oid1}/status", headers=f,
-                        json={"status": "completed"}).status_code == 200
+    r = client.patch(f"/api/v1/orders/{oid1}/status", headers=f,
+                     json={"status": "completed"})
+    assert r.status_code == 400, r.text
+    assert "in progress" in r.json()["detail"]
+    assert client.get(f"/api/v1/orders/{oid1}", headers=f).json()["status"] == "accepted"
     # Picked up: completing is refused and the order stays accepted.
     oid2 = _accepted_order(client, f, b)
     assert client.patch(f"/api/v1/orders/{oid2}/assign", headers=f,

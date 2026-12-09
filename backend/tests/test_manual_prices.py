@@ -192,7 +192,7 @@ def test_sklearn_prefers_real_series_when_long_enough(db):
     assert r["series"]["synthetic_share"] == 0.0
     assert r["series"]["sources"] == ["manual"]
     assert r["frequency"] == "D"
-    assert not any("SYNTHETIC" in w for w in r["warnings"])
+    assert not any("synthetic" in w.lower() for w in r["warnings"])
 
 
 def test_sklearn_falls_back_to_mixed_series_when_real_too_short(db):
@@ -201,4 +201,4 @@ def test_sklearn_falls_back_to_mixed_series_when_real_too_short(db):
     r = SK.forecast_sklearn(db, get_hub("dhaka"), "tomato", horizon=6)
     assert r["series"]["real_only"] is False
     assert r["series"]["synthetic_share"] > 0
-    assert any("SYNTHETIC" in w for w in r["warnings"])
+    assert any("synthetic" in w.lower() for w in r["warnings"])

@@ -3,7 +3,7 @@ SMTP fallback.
 
 This module is the mailer API contract shared by the email-features batch:
 ``is_configured`` / ``send_email`` / ``public_base_url`` /
-``send_password_reset_email`` / ``send_verification_email``. A sibling
+``send_password_reset_otp_email`` / ``send_verification_email``. A sibling
 worker (email verification) calls ``send_verification_email`` — keep the
 names and signatures exactly as documented here.
 
@@ -481,13 +481,12 @@ def public_base_url(request=None) -> str:
     request's base URL (when a request is passed) -> the local dev
     frontend fallback (http://localhost:5173).
 
-    Why Origin/Referer before FRONTEND_ORIGINS: the forgot-password and
-    register requests come from the frontend page itself, so the Origin
-    header IS the real frontend URL — :5173 locally, the devtunnel URL
-    through a tunnel, the Vercel URL in production. The old order picked
-    the first FRONTEND_ORIGINS entry, which was a stale Live Server port
-    (:5500, nothing runs there), so every email link pointed at a dead
-    host. Same idea as the QR base URL in routers/twin.py, which trusts
+    Why Origin/Referer before FRONTEND_ORIGINS: the register request
+    comes from the frontend page itself, so the Origin header IS the real
+    frontend URL — :5173 locally, the devtunnel URL through a tunnel, the
+    Vercel URL in production. The old order picked the first
+    FRONTEND_ORIGINS entry, which was a stale Live Server port (:5500,
+    nothing runs there), so every email link pointed at a dead host. Same idea as the QR base URL in routers/twin.py, which trusts
     the Referer for the same reason; a spoofed Origin/Referer only makes
     the link point at the attacker's own host (which they could link to
     freely anyway), and malformed values are ignored and fall through.
@@ -514,50 +513,55 @@ def public_base_url(request=None) -> str:
     return DEFAULT_BASE_URL
 
 
-def _reset_text(link: str) -> str:
+def _reset_otp_text(otp: str) -> str:
     return (
         "হ্যালো,\n\n"
         "আপনি FarmMarket-এ আপনার পাসওয়ার্ড রিসেট করার অনুরোধ করেছেন।\n"
-        "নিচের লিংকে ক্লিক করে নতুন পাসওয়ার্ড সেট করুন:\n\n"
-        f"{link}\n\n"
-        "এই লিংকটি ১ ঘণ্টা পর্যন্ত কার্যকর থাকবে।\n"
+        "আপনার ৬-সংখ্যার রিসেট কোড:\n\n"
+        f"{otp}\n\n"
+        "এই কোডটি ১০ মিনিট পর্যন্ত কার্যকর থাকবে।\n"
+        "কোডটি কাউকে জানাবেন না।\n"
         "আপনি যদি এই অনুরোধ না করে থাকেন, তাহলে এই ইমেইলটি উপেক্ষা করুন।\n\n"
         "---\n\n"
         "Hello,\n\n"
         "You requested a password reset for your FarmMarket account.\n"
-        "Click the link below to set a new password:\n\n"
-        f"{link}\n\n"
-        "This link expires in 1 hour.\n"
+        "Your 6-digit reset code:\n\n"
+        f"{otp}\n\n"
+        "This code expires in 10 minutes.\n"
+        "Do not share this code with anyone.\n"
         "If you did not request this, please ignore this email.\n"
     )
 
 
-def _reset_html(link: str) -> str:
+def _reset_otp_html(otp: str) -> str:
     return (
         "<p>হ্যালো,</p>"
         "<p>আপনি FarmMarket-এ আপনার পাসওয়ার্ড রিসেট করার অনুরোধ করেছেন। "
-        "নতুন পাসওয়ার্ড সেট করতে নিচের লিংকে ক্লিক করুন:</p>"
-        f'<p><a href="{link}">{link}</a></p>'
-        "<p>এই লিংকটি ১ ঘণ্টা পর্যন্ত কার্যকর থাকবে। "
+        "আপনার ৬-সংখ্যার রিসেট কোড:</p>"
+        f'<p style="font-size: 28px; font-weight: bold; letter-spacing: 4px;">{otp}</p>'
+        "<p>এই কোডটি ১০ মিনিট পর্যন্ত কার্যকর থাকবে। "
+        "কোডটি কাউকে জানাবেন না। "
         "আপনি যদি এই অনুরোধ না করে থাকেন, তাহলে এই ইমেইলটি উপেক্ষা করুন।</p>"
         "<hr>"
         "<p>Hello,</p>"
         "<p>You requested a password reset for your FarmMarket account. "
-        "Click the link below to set a new password:</p>"
-        f'<p><a href="{link}">{link}</a></p>'
-        "<p>This link expires in 1 hour. "
+        "Your 6-digit reset code:</p>"
+        f'<p style="font-size: 28px; font-weight: bold; letter-spacing: 4px;">{otp}</p>'
+        "<p>This code expires in 10 minutes. "
+        "Do not share this code with anyone. "
         "If you did not request this, please ignore this email.</p>"
     )
 
 
-def send_password_reset_email(to: str, token: str, request=None) -> bool:
-    """Send the password-reset email (1-hour link). Returns send result."""
-    link = f"{public_base_url(request)}/reset-password?token={token}"
+def send_password_reset_otp_email(to: str, otp: str) -> bool:
+    """Send the password-reset email (6-digit code, 10 minutes). Returns
+    send result. No link is sent any more: the code is verified via
+    /auth/verify-reset-otp and exchanged for a single-use reset token."""
     return send_email(
         to,
-        "পাসওয়ার্ড রিসেট করুন · Reset your FarmMarket password",
-        _reset_text(link),
-        _reset_html(link),
+        "আপনার পাসওয়ার্ড রিসেট কোড · Your FarmMarket password reset code",
+        _reset_otp_text(otp),
+        _reset_otp_html(otp),
     )
 
 

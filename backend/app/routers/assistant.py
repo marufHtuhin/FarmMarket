@@ -1,5 +1,5 @@
-"""Krishi Bondhu assistant (Phase 5): RAG-grounded chat with Gemini,
-with a deterministic template fallback when no Gemini key is configured.
+"""Krishi Bondhu assistant (Phase 5): RAG-grounded chat with OpenRouter,
+with a deterministic template fallback when no OpenRouter key is configured.
 
 Conversations are private: every endpoint only touches the caller's own
 conversations, and another user's conversation id yields 404 (not 403), so
@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..database import SessionLocal, get_db
 from ..security import get_current_user, require_role
-from ..services import gemini_assistant as GA
+from ..services import openrouter_assistant as OA
 from ..services import rag
 from ..services import vision as V
 
@@ -58,9 +58,9 @@ def _parse_sources(raw: str) -> list:
 def _vision_image_payload(data: bytes) -> tuple[bytes, str]:
     """Validate a chat-image upload with the SAME limits /vision/assess
     enforces (V.load_image: max 5 MB, must be a readable image) and
-    return (bytes, mime_type) for the Gemini inlineData part. The mime
+    return (bytes, mime_type) for the OpenRouter image_url part. The mime
     type comes from the image's real format (PIL), never the client-
-    supplied content type. Formats Gemini cannot take inline (e.g. BMP)
+    supplied content type. Formats OpenRouter cannot take inline (e.g. BMP)
     are re-encoded as JPEG from the validated image."""
     import io
 
@@ -81,24 +81,24 @@ def _vision_image_payload(data: bytes) -> tuple[bytes, str]:
 
 @router.get("/status")
 def assistant_status(user=Depends(admin)):
-    """Admin-only Gemini diagnostic: why is the assistant in template mode?
+    """Admin-only OpenRouter diagnostic: why is the assistant in template mode?
 
     Reports whether a key is configured, which model is in use, and the last
-    recorded Gemini failure (type/message/UTC timestamp, including timeouts,
+    recorded OpenRouter failure (type/message/UTC timestamp, including timeouts,
     plus the models tried when the failure came out of the fallback chain)
     — or null when no failure has been recorded. The API key itself is
     NEVER returned, in whole or in part.
     """
-    last_error = GA.get_last_gemini_error()
-    return {"key_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
-            "model": os.getenv("GEMINI_MODEL", GA.DEFAULT_MODEL).strip() or GA.DEFAULT_MODEL,
-            "last_gemini_error": last_error or None}
+    last_error = OA.get_last_openrouter_error()
+    return {"key_configured": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+            "model": os.getenv("OPENROUTER_MODEL", OA.DEFAULT_MODEL).strip() or OA.DEFAULT_MODEL,
+            "last_openrouter_error": last_error or None}
 
 
 @router.post("/test")
 def assistant_test(user=Depends(admin)):
-    """Admin-only live Gemini probe: one tiny call ("say hi", max 8 output
-    tokens) against the key + model THIS process is actually running with.
+    """Admin-only live OpenRouter probe: one tiny call ("say hi", max 2048 output
+    tokens, reasoning capped at 128) against the key + model THIS process is actually running with.
     Returns {ok, mode, latency_ms, error, model, connect_ms, ttfb_ms} —
     never the key. model names the model that answered (or the last one
     tried); connect_ms is a TCP connect probe to the API host and ttfb_ms
@@ -106,13 +106,19 @@ def assistant_test(user=Depends(admin)):
     (fast connect + no first byte = the stall is after connect). Use it
     right after changing the key: .env is loaded once at backend start,
     so a new key needs a restart before this can pass."""
-    return GA.test_gemini()
+    return OA.test_openrouter()
 
 
-def _prepare_chat(data: ChatIn, db: Session, user) -> tuple[models.Conversation, str]:
+def _prepare_chat(data: ChatIn, db: Session, user) -> tuple[models.Conversation, str, bool]:
     """Shared /chat + /chat/stream setup: rate limit, validation,
-    conversation lookup/creation, and storing the user's message."""
-    if not GA.limiter.allow(str(user.id)):
+    conversation lookup/creation, and storing the user's message.
+
+    Also returns is_first: True only when this is the first exchange of
+    the conversation (no prior messages yet). The OpenRouter call is
+    stateless, so the model needs this flag to know whether it may greet
+    once (first exchange) or must start directly with the answer
+    (follow-up) — Maruf, 4 Dec."""
+    if not OA.limiter.allow(str(user.id)):
         raise HTTPException(429, "Too many assistant messages; please wait a minute and try again")
     message = data.message.strip()
     if not message:
@@ -125,20 +131,25 @@ def _prepare_chat(data: ChatIn, db: Session, user) -> tuple[models.Conversation,
         db.add(conv)
         db.commit()
         db.refresh(conv)
+    is_first = db.query(models.Message).filter_by(
+        conversation_id=conv.id).count() == 0
     db.add(models.Message(conversation_id=conv.id, role="user", content=message,
                           sources="", mode=""))
     db.commit()
-    return conv, message
+    return conv, message, is_first
 
 
 @router.post("/chat")
 def chat(data: ChatIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    conv, message = _prepare_chat(data, db, user)
+    conv, message, is_first = _prepare_chat(data, db, user)
     docs = rag.retrieve(message, top_k=3)
-    prices = rag.price_context(db, message, limit=5)
-    result = GA.generate_reply(message, data.language, docs, prices)
-    # Sources are cited only for template replies: Gemini answers from its
-    # own knowledge, so attaching note sources to a Gemini reply would
+    # Live BazarDor prices only (v7.27): stored PriceRecord rows are
+    # admin-entered demo data and must never reach the assistant.
+    prices = rag.live_price_context(message, limit=5)
+    result = OA.generate_reply(message, data.language, docs, prices,
+                               is_first=is_first)
+    # Sources are cited only for template replies: OpenRouter answers from its
+    # own knowledge, so attaching note sources to an OpenRouter reply would
     # falsely imply the answer came from those notes.
     sources = [{"title": d["title"], "ref": d["ref"]} for d in docs] \
         if result["mode"] == "template" else []
@@ -152,33 +163,33 @@ def chat(data: ChatIn, db: Session = Depends(get_db), user=Depends(get_current_u
 
 @router.post("/chat/stream")
 def chat_stream(data: ChatIn, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """SSE chat: Gemini reply tokens stream as `data: {"text": ...}` events,
+    """SSE chat: OpenRouter reply tokens stream as `data: {"text": ...}` events,
     then a final `event: done` with {mode, conversation_id, sources}.
     The template fallback is sent as one instant event (it needs no
-    streaming). If Gemini fails before the first token, the stream falls
+    streaming). If OpenRouter fails before the first token, the stream falls
     back to the template reply, labelled mode "template". A mid-stream
     failure sends an `event: error` and keeps the partial reply (mode
-    "gemini"). Latency (first-token + total ms) and mode are logged at
+    "openrouter"). Latency (first-token + total ms) and mode are logged at
     info level; the prompt and the key are never logged."""
-    conv, message = _prepare_chat(data, db, user)
+    conv, message, is_first = _prepare_chat(data, db, user)
     conv_id = conv.id  # primitives only: the db session closes before streaming
     docs = rag.retrieve(message, top_k=3)
-    prices = rag.price_context(db, message, limit=5)
+    # Live BazarDor prices only (v7.27) — see /chat. The live context
+    # touches no database, so there is no read transaction to end here
+    # (the old price_context read left a SQLite read lock behind, which
+    # is why this function used to db.commit() before streaming).
+    prices = rag.live_price_context(message, limit=5)
     # Template sources: attached only when the final mode is template (see
-    # _finish/done below). Gemini answers from its own knowledge, so a
-    # Gemini reply carries no note sources.
+    # _finish/done below). OpenRouter answers from its own knowledge, so a
+    # OpenRouter reply carries no note sources.
     template_sources = [{"title": d["title"], "ref": d["ref"]} for d in docs]
     language = data.language
-    # End the read transaction from price_context: the stream generator
-    # saves the reply on its own session, and SQLite (rollback-journal
-    # mode) refuses a writer while another connection holds a read lock.
-    db.commit()
     started = time.monotonic()
 
     def event_stream():
         first_token_ms: int | None = None
         chunks: list[str] = []
-        mode = "gemini" if os.getenv("GEMINI_API_KEY", "").strip() else "template"
+        mode = "openrouter" if os.getenv("OPENROUTER_API_KEY", "").strip() else "template"
 
         def _finish() -> None:
             """Persist the assistant reply + log latency. Runs once, even
@@ -202,12 +213,14 @@ def chat_stream(data: ChatIn, db: Session = Depends(get_db), user=Depends(get_cu
 
         try:
             if mode == "template":
-                text = GA.template_reply(message, language, docs, prices)
+                text = OA.template_reply(message, language, docs, prices,
+                                         is_first=is_first)
                 chunks.append(text)
                 yield f"data: {json.dumps({'text': text})}\n\n"
             else:
                 try:
-                    for token in GA.stream_gemini_reply(message, language, prices):
+                    for token in OA.stream_openrouter_reply(message, language, prices,
+                                                            is_first=is_first):
                         if first_token_ms is None:
                             first_token_ms = int((time.monotonic() - started) * 1000)
                         chunks.append(token)
@@ -215,9 +228,10 @@ def chat_stream(data: ChatIn, db: Session = Depends(get_db), user=Depends(get_cu
                 except Exception as exc:  # noqa: BLE001 - fallback/error event below
                     if not chunks:
                         # Nothing sent yet: fall back to template, labelled.
-                        GA._record_gemini_error(exc)
+                        OA._record_openrouter_error(exc)
                         mode = "template"
-                        text = GA.template_reply(message, language, docs, prices)
+                        text = OA.template_reply(message, language, docs, prices,
+                                         is_first=is_first)
                         chunks.append(text)
                         yield f"data: {json.dumps({'text': text})}\n\n"
                     else:
@@ -240,38 +254,38 @@ def chat_image(image: UploadFile = File(...), message: str = Form(""),
                language: Literal["bn", "en"] = Form("bn"),
                conversation_id: int | None = Form(None),
                db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """Photo disease detection: the farmer uploads a crop photo and Gemini
+    """Photo disease detection: the farmer uploads a crop photo and OpenRouter
     vision returns a structured analysis (রোগের নাম / কারণ / সমাধান /
     প্রতিরোধ, plain-text labels) in the requested language. The photo + reply are saved to
     the conversation like a text chat. Unlike /chat there is NO template
     fallback — a diagnosis must come from the model, never be fabricated:
-    no key -> 503, Gemini failure -> 502 (recorded in the /assistant/status
+    no key -> 503, OpenRouter failure -> 502 (recorded in the /assistant/status
     diagnostic for admins). Upload limits are the same as /vision/assess
     (max 5 MB, must be a readable image); anything else is a 400."""
     # Validate the upload BEFORE creating a conversation or spending a
     # rate-limit hit: a rejected file must not leave an empty conversation.
     raw = image.file.read(V.MAX_IMAGE_BYTES + 1)
     data, mime_type = _vision_image_payload(raw)
-    if not os.getenv("GEMINI_API_KEY", "").strip():
+    if not os.getenv("OPENROUTER_API_KEY", "").strip():
         raise HTTPException(
-            503, "Photo disease detection needs a Gemini API key "
-                 "(GEMINI_API_KEY is not configured on the server)")
+            503, "Photo disease detection needs an OpenRouter API key "
+                 "(OPENROUTER_API_KEY is not configured on the server)")
     note = message.strip()
     display = note or ({"bn": "[ফসলের ছবি]", "en": "[Crop photo]"}[language])
-    conv, _ = _prepare_chat(
+    conv, _, _ = _prepare_chat(
         ChatIn(conversation_id=conversation_id, message=display,
                language=language), db, user)
     try:
-        reply = GA.analyze_crop_image(data, mime_type, note, language)
+        reply = OA.analyze_crop_image(data, mime_type, note, language)
     except Exception as exc:  # noqa: BLE001 - never fabricate a diagnosis
-        GA._record_gemini_error(exc)
+        OA._record_openrouter_error(exc)
         raise HTTPException(
-            502, "Gemini could not analyse the photo; please try again")
+            502, "OpenRouter could not analyse the photo; please try again")
     db.add(models.Message(conversation_id=conv.id, role="assistant",
                           content=reply, sources=json.dumps([]),
-                          mode="gemini"))
+                          mode="openrouter"))
     db.commit()
-    return {"reply": reply, "mode": "gemini", "conversation_id": conv.id,
+    return {"reply": reply, "mode": "openrouter", "conversation_id": conv.id,
             "sources": []}
 
 

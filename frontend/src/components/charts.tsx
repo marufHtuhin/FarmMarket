@@ -31,7 +31,15 @@ export function ForecastChart({
   forecast: Array<{ ds: string; yhat: number; lower: number; upper: number }>;
   height?: number;
 }) {
-  const { t } = useLang();
+  const { t, fmtNum, fmtDate, locale } = useLang();
+  // Defect 3 (SQA, 5 Dec — v7.19): the axis showed ISO "2024-12" month
+  // ticks. Short day + short month ("১ ডিসে") matches the weather and
+  // price-history axes; the tooltip keeps the full date via fmtDate.
+  const shortDate = (v: string) => {
+    const dt = new Date(v);
+    if (Number.isNaN(dt.getTime())) return v;
+    return dt.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  };
   const rows: ForecastRow[] = history.map((h) => ({ ds: h.ds, history: h.y }));
   if (history.length && forecast.length) {
     // Bridge point so the forecast line starts at the last history value.
@@ -45,14 +53,15 @@ export function ForecastChart({
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e7e0cc" />
-          {/* Month labels (YYYY-MM): full ISO dates at this density made the
-              history end date hard to read — the live QA misread it as
-              ending ~Aug 2026. */}
-          <XAxis dataKey="ds" tick={{ fontSize: 11 }} minTickGap={28} tickFormatter={(v: string) => String(v).slice(0, 7)} />
+          {/* Month labels: short day + short month ("১ ডিসে"), same as the
+              weather / price-history axes (defect 3, SQA 5 Dec). The
+              tooltip label is a full Bangla date via fmtDate. */}
+          <XAxis dataKey="ds" tick={{ fontSize: 11 }} minTickGap={28} tickFormatter={(v: string) => shortDate(v)} />
           <YAxis tick={{ fontSize: 11 }} width={48} domain={["auto", "auto"]} />
           <Tooltip
+            labelFormatter={(label) => fmtDate(String(label))}
             formatter={(value, name) => [
-              typeof value === "number" ? `৳${value.toFixed(2)}` : value,
+              typeof value === "number" ? `৳${fmtNum(value, 2)}` : value,
               name === "band" ? t("ti_intervalBand") : name,
             ]}
           />
@@ -107,38 +116,27 @@ export function PriceHistoryChart({
   data: Array<{ date: string; price: number }>;
   height?: number;
 }) {
-  const { t } = useLang();
+  const { t, fmtNum, fmtDate, locale } = useLang();
+  // Defect 5 (SQA, 5 Dec): the full numeric date ("৪/১২/২০২৬") is too
+  // wide for the tick spacing, so axis labels were truncated. Short
+  // day + short month ("৪ ডিসে") fits; the tooltip keeps the full date.
+  const shortDate = (v: string) => {
+    const dt = new Date(v);
+    if (Number.isNaN(dt.getTime())) return v;
+    return dt.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  };
   return (
     <div style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e7e0cc" />
-          <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={28} />
+          {/* N6 (SQA, 4 Dec): raw ISO dates rendered in Latin digits — the
+              axis ticks and the tooltip label both go through fmtDate so
+              the Bangla UI shows Bangla digits. */}
+          <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={28} tickMargin={6} tickFormatter={(v: string) => shortDate(v)} />
           <YAxis tick={{ fontSize: 11 }} width={48} domain={["auto", "auto"]} />
-          <Tooltip formatter={(value) => [typeof value === "number" ? `৳${value.toFixed(2)}` : value, t("price")]} />
+          <Tooltip labelFormatter={(label) => fmtDate(String(label))} formatter={(value) => [typeof value === "number" ? `৳${fmtNum(value, 2)}` : value, t("price")]} />
           <Line type="monotone" dataKey="price" stroke="#1E7A4C" strokeWidth={2} dot={{ r: 3 }} name={t("price")} />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-export function SensorTempChart({
-  data,
-  height = 200,
-}: {
-  data: Array<{ time: string; temp: number }>;
-  height?: number;
-}) {
-  return (
-    <div style={{ height }}>
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="#e7e0cc" />
-          <XAxis dataKey="time" tick={{ fontSize: 11 }} minTickGap={28} />
-          <YAxis tick={{ fontSize: 11 }} width={44} domain={["auto", "auto"]} unit="°C" />
-          <Tooltip formatter={(value) => [typeof value === "number" ? `${value.toFixed(1)}°C` : value, "Temp"]} />
-          <Line type="monotone" dataKey="temp" stroke="#1E7A4C" strokeWidth={2} dot={{ r: 3 }} />
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -165,8 +163,16 @@ export function WeatherChart({
   forecast: WeatherDayRow[];
   height?: number;
 }) {
-  const { t } = useLang();
+  const { t, fmtDate, locale } = useLang();
   const today = forecast[0]?.date;
+  // Defect 5 (SQA, 5 Dec): the full numeric date ("৪/১২/২০২৬") is too
+  // wide for the tick spacing, so axis labels were truncated. Short
+  // day + short month ("৪ ডিসে") fits; the tooltip keeps the full date.
+  const shortDate = (v: string) => {
+    const dt = new Date(v);
+    if (Number.isNaN(dt.getTime())) return v;
+    return dt.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  };
   const rows = [
     ...past.map((d) => ({ date: d.date, pastMax: d.temp_max_c, pastMin: d.temp_min_c })),
     ...forecast.map((d) => ({ date: d.date, fcMax: d.temp_max_c, fcMin: d.temp_min_c })),
@@ -178,9 +184,12 @@ export function WeatherChart({
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e7e0cc" />
-          <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={28} />
+          {/* N6 (SQA, 4 Dec): raw ISO dates rendered in Latin digits — the
+              axis ticks and the tooltip label both go through fmtDate. */}
+          <XAxis dataKey="date" tick={{ fontSize: 11 }} minTickGap={28} tickMargin={6} tickFormatter={(v: string) => shortDate(v)} />
           <YAxis tick={{ fontSize: 11 }} width={44} domain={["auto", "auto"]} unit="°C" />
           <Tooltip
+            labelFormatter={(label) => fmtDate(String(label))}
             formatter={(value, name) => [
               typeof value === "number" ? `${value.toFixed(1)}°C` : value,
               name,
@@ -190,7 +199,14 @@ export function WeatherChart({
           {today && (
             <ReferenceLine x={today} stroke="#80632d" strokeDasharray="3 3" label={{ value: t("weatherToday"), fontSize: 11, fill: "#80632d" }} />
           )}
-          <Line
+          {/* D5 (SQA, 4 Dec): no mount animation. Recharts draws each
+              line left-to-right over ~1.5s, so a screenshot taken just
+              after load showed only the first two points of each series
+              (11-27–11-28 and 12-04–12-05) while the tables already
+              listed every day. With animation off the chart is complete
+              on first paint. Missing values still render as gaps —
+              never interpolated. */}
+          <Line isAnimationActive={false}
             type="monotone"
             dataKey="pastMax"
             stroke="#1E7A4C"
@@ -198,7 +214,7 @@ export function WeatherChart({
             dot={{ r: 2 }}
             name={`${pastLabel} · ${t("wxTempMax")}`}
           />
-          <Line
+          <Line isAnimationActive={false}
             type="monotone"
             dataKey="pastMin"
             stroke="#7FB069"
@@ -206,7 +222,7 @@ export function WeatherChart({
             dot={{ r: 2 }}
             name={`${pastLabel} · ${t("wxTempMin")}`}
           />
-          <Line
+          <Line isAnimationActive={false}
             type="monotone"
             dataKey="fcMax"
             stroke="#F2A33C"
@@ -215,7 +231,7 @@ export function WeatherChart({
             dot={{ r: 2 }}
             name={`${fcLabel} · ${t("wxTempMax")}`}
           />
-          <Line
+          <Line isAnimationActive={false}
             type="monotone"
             dataKey="fcMin"
             stroke="#E07B39"

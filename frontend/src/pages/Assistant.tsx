@@ -28,6 +28,62 @@ function revokeImageUrls(msgs: ChatMsg[]) {
   for (const m of msgs) if (m.imageUrl) URL.revokeObjectURL(m.imageUrl);
 }
 
+function sameMessage(a: ChatMsg, b: ChatMsg): boolean {
+  return a.role === b.role && a.content === b.content;
+}
+
+/** Merge a server refetch into the local thread without ever shrinking
+ *  it (v7.34). A fetch that started before the latest exchange can land
+ *  after the local Bangla+English thread already has 4 messages while
+ *  the stale payload has only the first 2 — replacing would make the
+ *  earlier/later exchange "disappear". Union-merge by longest common
+ *  subsequence on (role, content), preserving both orders and local
+ *  photo thumbnails. Explicit conversation switches bypass this merge
+ *  (replace), so another thread's messages never union into this one. */
+export function mergeAssistantMessages(prev: ChatMsg[], incoming: ChatMsg[]): ChatMsg[] {
+  if (prev.length === 0) return incoming;
+  if (incoming.length === 0) return prev;
+  // A streaming placeholder is the local form of the incoming final
+  // assistant message: adopt the final text instead of duplicating it.
+  const prevCore = prev[prev.length - 1]?.streaming ? prev.slice(0, -1) : prev;
+  const n = prevCore.length;
+  const m = incoming.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = sameMessage(prevCore[i], incoming[j])
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const merged: ChatMsg[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (sameMessage(prevCore[i], incoming[j])) {
+      merged.push(prevCore[i].imageUrl ? { ...incoming[j], imageUrl: prevCore[i].imageUrl } : incoming[j]);
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      merged.push(prevCore[i]);
+      i++;
+    } else {
+      merged.push(incoming[j]);
+      j++;
+    }
+  }
+  while (i < n) merged.push(prevCore[i++]);
+  while (j < m) merged.push(incoming[j++]);
+  // If the stream is still in flight and the server has no final reply
+  // yet, keep the placeholder so tokens keep landing in the same bubble.
+  if (prev[prev.length - 1]?.streaming && merged[merged.length - 1]?.role !== "assistant") {
+    merged.push(prev[prev.length - 1]);
+  } else if (prev[prev.length - 1]?.streaming && incoming.length <= prevCore.length) {
+    merged.push(prev[prev.length - 1]);
+  }
+  return merged;
+}
+
 /** Minimal Web Speech API shapes — TS's DOM lib has no SpeechRecognition
  *  (only speechSynthesis), so these are declared locally. */
 interface SpeechRecognitionResultLike {
@@ -81,7 +137,18 @@ function pickVoice(voices: SpeechSynthesisVoice[], text: string): SpeechSynthesi
   return voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ?? null;
 }
 
-export function AssistantPage() {
+/** Account isolation (v7.33): the chat is keyed by account id, so an
+ *  account switch (farmer -> buyer, logout, guest) remounts the whole
+ *  chat with empty state immediately — the previous account's
+ *  conversation list/messages can never paint, even briefly, under the
+ *  new account. Returning to the same account restores only that
+ *  account's own stored thread. */
+export function AssistantPage(props: { compact?: boolean; onClose?: () => void } = {}) {
+  const { user } = useAuth();
+  return <AssistantPageInner key={user ? `user-${user.id}` : "guest"} {...props} />;
+}
+
+function AssistantPageInner({ compact = false, onClose }: { compact?: boolean; onClose?: () => void } = {}) {
   const { t, lang } = useLang();
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -106,7 +173,11 @@ export function AssistantPage() {
   const [voiceReadoutSupported] = useState(() => speechSynthesisSupported());
   // Installed TTS voices (loaded async — see the voiceschanged effect).
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const forceScrollRef = useRef(false);
+  const replaceNextRef = useRef(false);
+  const loadedConversationIdRef = useRef<string | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -144,42 +215,116 @@ export function AssistantPage() {
     return () => synth.removeEventListener?.("voiceschanged", loadVoices);
   }, [voiceReadoutSupported]);
 
+  // Query keys carry the account id (v7.33): cached lists/threads are
+  // per-account, so a switch can never serve the previous account's
+  // conversations from cache. Guests fetch nothing.
   const convsQ = useQuery({
-    queryKey: ["assistant-conversations"],
+    queryKey: ["assistant-conversations", user?.id ?? "guest"],
     queryFn: assistantApi.conversations,
+    enabled: !!user,
     retry: false,
   });
 
   const convQ = useQuery({
-    queryKey: ["assistant-conversation", conversationId],
+    queryKey: ["assistant-conversation", user?.id ?? "guest", conversationId],
     queryFn: () => assistantApi.conversation(conversationId as string),
     enabled: !!conversationId,
     retry: false,
+    // Always refetch on switch: the cached snapshot may predate the
+    // latest exchange in that thread (v7.34 mixed-language loss).
+    staleTime: 0,
   });
 
+  // Chat persistence (v7.26): the conversation used to restart on every
+  // navigation because conversationId lived only in component state. The
+  // active id is now stored per user in localStorage and restored when
+  // the account loads — messages come from the server (convQ), so the
+  // thread survives route changes AND refresh. Switching accounts
+  // restores that account's own thread (or a fresh chat when it has none).
+  const restoredUserRef = useRef<number | null>(null);
   useEffect(() => {
-    if (convQ.data?.messages) {
-      const incoming = convQ.data.messages;
-      setMessages((prev) => {
-        // Same thread refetched (e.g. after a send adopted a conversation
-        // id): carry local photo thumbnails over — the server stores the
-        // text, not the object URL, so without this the photo would vanish
-        // from the bubble as soon as the refetch lands.
-        const sameThread =
-          incoming.length === prev.length &&
-          incoming.every((m, i) => m.role === prev[i].role && m.content === prev[i].content);
-        if (!sameThread) {
-          // Different conversation: release the old thread's photo URLs.
-          revokeImageUrls(prev);
-          return incoming;
-        }
-        return incoming.map((m, i) => (prev[i].imageUrl ? { ...m, imageUrl: prev[i].imageUrl } : m));
-      });
+    if (!user) {
+      // Guest/logout: no logged-in chat may remain visible.
+      replaceNextRef.current = false;
+      loadedConversationIdRef.current = undefined;
+      restoredUserRef.current = null;
+      setConversationId(undefined);
+      setMessages([]);
+      return;
     }
-  }, [convQ.data]);
+    if (restoredUserRef.current === user.id) return;
+    restoredUserRef.current = user.id;
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(`fm_assistant_conv_${user.id}`);
+    } catch {
+      // Storage blocked: the chat still works, it just won't persist.
+    }
+    // Only a restored stored thread replaces; a fresh chat adopting a
+    // new conversation id must merge, or a stale first fetch landing
+    // after the next exchange would erase it (v7.34 language-switch bug).
+    replaceNextRef.current = Boolean(stored);
+    loadedConversationIdRef.current = undefined;
+    setConversationId(stored || undefined);
+    if (!stored) setMessages([]);
+  }, [user]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    // Only persist after this account's restore ran — otherwise an
+    // account switch would briefly write the PREVIOUS account's id
+    // under the new account's key.
+    if (!user || restoredUserRef.current !== user.id) return;
+    try {
+      if (conversationId) localStorage.setItem(`fm_assistant_conv_${user.id}`, conversationId);
+      else localStorage.removeItem(`fm_assistant_conv_${user.id}`);
+    } catch {
+      // Storage blocked: ignore.
+    }
+  }, [conversationId, user]);
+
+  // A stored id that no longer resolves (deleted, or another account's
+  // thread) must not refetch forever: drop it and start fresh.
+  useEffect(() => {
+    if (convQ.error && apiStatus(convQ.error) === 404) setConversationId(undefined);
+  }, [convQ.error]);
+
+  useEffect(() => {
+    if (!convQ.data?.messages) return;
+    const incoming = convQ.data.messages;
+    const incomingId = String(convQ.data.id);
+    const explicitSwitch =
+      replaceNextRef.current || loadedConversationIdRef.current !== incomingId;
+    // Adoption of a just-created conversation (local optimistic thread,
+    // loaded id still undefined, no explicit switch) is a merge, not a
+    // replace — otherwise a stale first fetch erases later messages.
+    const adoptingNew =
+      loadedConversationIdRef.current === undefined && !replaceNextRef.current;
+    if (explicitSwitch && !adoptingNew) {
+      setMessages((prev) => {
+        revokeImageUrls(prev.filter((msg) => !incoming.some((m) => sameMessage(m, msg))));
+        return incoming;
+      });
+      forceScrollRef.current = true;
+    } else {
+      setMessages((prev) => mergeAssistantMessages(prev, incoming));
+    }
+    loadedConversationIdRef.current = incomingId;
+    replaceNextRef.current = false;
+  }, [convQ.data]);
+
+  // Scroll ONLY the chat container (v7.34): scrollIntoView scrolled the
+  // whole window because the page sits inside header/nav/footer chrome,
+  // so opening/switching/streaming made the page jump up repeatedly.
+  // Preserve position when reading older messages; auto-scroll inside
+  // the container only when already near the bottom, just sent, or a
+  // conversation was explicitly opened.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (forceScrollRef.current || nearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    forceScrollRef.current = false;
   }, [messages]);
 
   /** Non-stream chat (axios, 90s cap) with the classic-advisor fallback
@@ -188,7 +333,7 @@ export function AssistantPage() {
     try {
       const res = await assistantApi.chat({ conversation_id: conversationId, message: text, language: chatLang });
       setConversationId(res.conversation_id);
-      qc.invalidateQueries({ queryKey: ["assistant-conversations"] });
+      qc.invalidateQueries({ queryKey: ["assistant-conversations", user?.id ?? "guest"] });
       return { reply: res.reply, sources: res.sources, mode: res.mode, fallback: false };
     } catch (e) {
       if (apiStatus(e) === 404) {
@@ -237,6 +382,7 @@ export function AssistantPage() {
   const sendImage = async () => {
     if (!attachedImage || busy) return;
     const text = input.trim();
+    forceScrollRef.current = true;
     const file = attachedImage;
     const previewUrl = attachedPreview;
     setBusy(true);
@@ -248,7 +394,7 @@ export function AssistantPage() {
         conversation_id: conversationId,
       });
       setConversationId(String(res.conversation_id));
-      qc.invalidateQueries({ queryKey: ["assistant-conversations"] });
+      qc.invalidateQueries({ queryKey: ["assistant-conversations", user?.id ?? "guest"] });
       setMessages((prev) => [
         ...prev,
         { role: "user", content: text, imageUrl: previewUrl ?? undefined },
@@ -263,7 +409,7 @@ export function AssistantPage() {
     } catch (err) {
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: `${t("assistantError")} (${apiErrorMessage(err)})`, mode: "template" },
+        { role: "assistant", content: `${t("assistantError")} (${apiErrorMessage(err, t)})`, mode: "template" },
       ]);
     } finally {
       setBusy(false);
@@ -340,6 +486,8 @@ export function AssistantPage() {
       await sendImage();
       return;
     }
+    forceScrollRef.current = true;
+    nearBottomRef.current = true;
     setMessages((prev) => [...prev, { role: "user", content: text }]);
     setInput("");
     setBusy(true);
@@ -362,7 +510,7 @@ export function AssistantPage() {
         controller.signal
       );
       setConversationId(done.conversation_id);
-      qc.invalidateQueries({ queryKey: ["assistant-conversations"] });
+      qc.invalidateQueries({ queryKey: ["assistant-conversations", user?.id ?? "guest"] });
       setMessages((prev) => {
         const next = [...prev];
         const last = next[next.length - 1];
@@ -390,7 +538,7 @@ export function AssistantPage() {
       } catch (err) {
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: `${t("assistantError")} (${apiErrorMessage(err)})`, mode: "template" },
+          { role: "assistant", content: `${t("assistantError")} (${apiErrorMessage(err, t)})`, mode: "template" },
         ]);
       }
     } finally {
@@ -406,16 +554,23 @@ export function AssistantPage() {
     try {
       setTestResult(await assistantApi.test());
     } catch (e) {
-      setTestResult({ ok: false, mode: "template", latency_ms: 0, error: apiErrorMessage(e) });
+      setTestResult({ ok: false, mode: "template", latency_ms: 0, error: apiErrorMessage(e, t) });
     } finally {
       setTesting(false);
     }
   };
 
   const newConversation = () => {
+    // A stream finishing after the switch must not re-adopt the old
+    // conversation id into the fresh chat.
+    abortRef.current?.abort();
+    setBusy(false);
     revokeImageUrls(messagesRef.current);
     clearAttachment();
     stopSpeaking();
+    replaceNextRef.current = false;
+    loadedConversationIdRef.current = undefined;
+    nearBottomRef.current = true;
     setConversationId(undefined);
     setMessages([]);
     setDrawerOpen(false);
@@ -428,14 +583,24 @@ export function AssistantPage() {
       </Button>
       {convsQ.isLoading && <Spinner />}
       {(convsQ.data || []).length === 0 && !convsQ.isLoading && (
-        <p className="py-4 text-center text-sm text-muted">{t("noConversations")}</p>
+        <p className="py-4 text-center text-sm text-muted dark:text-nightmuted">{t("noConversations")}</p>
       )}
       {(convsQ.data || []).map((c) => (
         <button
           key={c.id}
           type="button"
           onClick={() => {
+            abortRef.current?.abort();
+            setBusy(false);
             stopSpeaking();
+            // Explicit switch: next payload replaces (never unions with
+            // the previous thread) and lands at its latest message
+            // inside the container only.
+            // Re-clicking the open thread is a refetch, not a switch:
+            // merge (never shrink). A different thread replaces.
+            replaceNextRef.current = String(c.id) !== String(conversationId);
+            forceScrollRef.current = true;
+            nearBottomRef.current = true;
             setConversationId(c.id);
             setDrawerOpen(false);
           }}
@@ -450,53 +615,89 @@ export function AssistantPage() {
   );
 
   return (
-    <div className="flex h-[calc(100vh-11rem)] min-h-[480px] gap-5 lg:h-[calc(100vh-9rem)]">
+    // compact (v7.26): the floating panel — no conversation list, the
+    // panel owns the height (h-full) and the header carries new-chat +
+    // close instead of the sidebar menu.
+    <div className={compact ? "flex h-full flex-col" : "flex h-[calc(100vh-11rem)] min-h-[480px] gap-5 lg:h-[calc(100vh-9rem)]"}>
       {/* Conversation list — desktop */}
-      <Card className="hidden w-72 shrink-0 flex-col p-4 lg:flex">
-        <h2 className="mb-3 font-display font-bold text-forest">{t("conversations")}</h2>
-        <div className="thin-scroll flex-1 overflow-y-auto">{convList}</div>
-      </Card>
-      <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("conversations")}>
-        {convList}
-      </Drawer>
+      {!compact && (
+        <>
+          <Card className="hidden w-72 shrink-0 flex-col p-4 lg:flex">
+            <h2 className="mb-3 font-display font-bold text-forest dark:text-paper">{t("conversations")}</h2>
+            <div className="thin-scroll flex-1 overflow-y-auto">{convList}</div>
+          </Card>
+          <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("conversations")}>
+            {convList}
+          </Drawer>
+        </>
+      )}
 
       {/* Chat */}
-      <Card className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <Card className={compact ? "flex min-w-0 flex-1 flex-col overflow-hidden rounded-none border-0 shadow-none" : "flex min-w-0 flex-1 flex-col overflow-hidden"}>
         <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-          <button
-            type="button"
-            aria-label={t("conversations")}
-            onClick={() => setDrawerOpen(true)}
-            className="grid h-9 w-9 place-items-center rounded-full bg-cream lg:hidden"
-          >
-            <Menu className="h-5 w-5" />
-          </button>
+          {!compact && (
+            <button
+              type="button"
+              aria-label={t("conversations")}
+              onClick={() => setDrawerOpen(true)}
+              className="grid h-9 w-9 place-items-center rounded-full bg-cream dark:bg-white/10 dark:text-paper lg:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          )}
           <span className="grid h-9 w-9 place-items-center rounded-full bg-leaf text-white">
             <Bot className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate font-display font-extrabold text-forest">{t("assistantTitle")}</h1>
-            <p className="truncate text-xs text-muted">{t("assistantSub")}</p>
+            <h1 className="truncate font-display font-extrabold text-forest dark:text-paper">{t("assistantTitle")}</h1>
+            <p className="truncate text-xs text-muted dark:text-nightmuted">{t("assistantSub")}</p>
           </div>
-          {user?.role === "admin" && (
-            <Button variant="secondary" size="sm" onClick={testGemini} loading={testing} className="shrink-0">
-              <Zap className="h-4 w-4" />
-              <span className="hidden sm:inline">{t("testGemini")}</span>
-            </Button>
+          {compact ? (
+            <>
+              <button
+                type="button"
+                aria-label={t("newConversation")}
+                title={t("newConversation")}
+                onClick={newConversation}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-cream text-forest hover:bg-mint dark:bg-white/10 dark:text-paper"
+              >
+                <Plus className="h-5 w-5" />
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  aria-label={t("closeAssistantPanel")}
+                  title={t("closeAssistantPanel")}
+                  onClick={onClose}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-cream text-forest hover:bg-mint dark:bg-white/10 dark:text-paper"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {user?.role === "admin" && (
+                <Button variant="secondary" size="sm" onClick={testGemini} loading={testing} className="shrink-0">
+                  <Zap className="h-4 w-4" />
+                  <span className="hidden sm:inline">{t("testGemini")}</span>
+                </Button>
+              )}
+              {/* Width on a wrapper: Select's own field class sets w-full, which
+                  beats w-24 in the Tailwind stylesheet order and overflowed the
+                  header on phones (measured right edge 433px at 390px). */}
+              <div className="w-24 shrink-0">
+                <Select
+                  value={chatLang}
+                  onChange={(e) => setChatLang(e.target.value as "bn" | "en")}
+                  aria-label={t("changeLanguage")}
+                >
+                  <option value="bn">বাংলা</option>
+                  <option value="en">English</option>
+                </Select>
+              </div>
+            </>
           )}
-          {/* Width on a wrapper: Select's own field class sets w-full, which
-              beats w-24 in the Tailwind stylesheet order and overflowed the
-              header on phones (measured right edge 433px at 390px). */}
-          <div className="w-24 shrink-0">
-            <Select
-              value={chatLang}
-              onChange={(e) => setChatLang(e.target.value as "bn" | "en")}
-              aria-label={t("changeLanguage")}
-            >
-              <option value="bn">বাংলা</option>
-              <option value="en">English</option>
-            </Select>
-          </div>
         </div>
 
         {assistantMissing && (
@@ -520,19 +721,28 @@ export function AssistantPage() {
               {` · ${testResult.latency_ms} ms`}
               {testResult.error ? ` — ${testResult.error}` : ""}
             </p>
-            <button type="button" aria-label="Dismiss" onClick={() => setTestResult(null)} className="shrink-0">
+            <button type="button" aria-label={t("dismiss")} onClick={() => setTestResult(null)} className="shrink-0">
               <X className="h-4 w-4" />
             </button>
           </div>
         )}
 
-        <div className="thin-scroll flex-1 overflow-y-auto px-4 py-4">
+        <div
+          ref={scrollRef}
+          data-testid="assistant-scroll"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            nearBottomRef.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          }}
+          className="thin-scroll flex-1 overflow-y-auto px-4 py-4"
+        >
           {messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 py-8 text-center">
               <span className="grid h-16 w-16 place-items-center rounded-full bg-mint text-3xl">🌾</span>
               <div>
-                <p className="font-display text-lg font-bold text-forest">{t("assistantTitle")}</p>
-                <p className="mt-1 max-w-sm text-sm text-muted">{t("assistantSub")}</p>
+                <p className="font-display text-lg font-bold text-forest dark:text-paper">{t("assistantTitle")}</p>
+                <p className="mt-1 max-w-sm text-sm text-muted dark:text-nightmuted">{t("assistantSub")}</p>
               </div>
               <div className="flex max-w-md flex-wrap justify-center gap-2">
                 {["suggestedQ1", "suggestedQ2", "suggestedQ3", "suggestedQ4"].map((k) => (
@@ -594,7 +804,7 @@ export function AssistantPage() {
                       </button>
                     )}
                     {(m.sources || []).length > 0 && (
-                      <p className="mt-2 border-t border-line pt-2 text-xs text-muted">
+                      <p className="mt-2 border-t border-line pt-2 text-xs text-muted dark:text-nightmuted">
                         {t("sourcesLabel")}:{" "}
                         {m.sources!.map((s) => s.title).join(" · ")}
                       </p>
@@ -610,7 +820,6 @@ export function AssistantPage() {
                   <div className="rounded-3xl bg-cream px-4 py-3 text-sm text-muted">{t("ti_preparing")}</div>
                 </div>
               )}
-              <div ref={bottomRef} />
             </div>
           )}
         </div>

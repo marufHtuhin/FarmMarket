@@ -23,4 +23,24 @@ describe("i18n dictionaries", () => {
       }
     }
   });
+
+  it("noLatestPrices is about MANUAL entries, not hub prices", () => {
+    // v7.25 (SQA, 6 Dec): /admin/data-sources showed "এখনো কোনো
+    // হাব-ভিত্তিক দাম সংরক্ষিত হয়নি" while /prices listed 25 hub rows.
+    // The string belongs to the recently-entered MANUAL prices list —
+    // it must say no manual prices were entered yet, never that no hub
+    // prices exist.
+    expect(dictionaries.bn.noLatestPrices).toContain("ম্যানুয়াল");
+    expect(dictionaries.bn.noLatestPrices).not.toContain("হাব-ভিত্তিক");
+    expect(dictionaries.en.noLatestPrices.toLowerCase()).toContain("manual");
+    expect(dictionaries.en.noLatestPrices.toLowerCase()).not.toContain("hub");
+  });
+
+  it("KrishiBondhu loading text is exactly 'Thinking...' in both languages (v7.28)", () => {
+    // Maruf, 7 Dec: the chat must show the English word "Thinking..." —
+    // no "preparing advice" / "পরামর্শ তৈরি হচ্ছে" text anywhere in
+    // the assistant chat (floating panel and full page share this key).
+    expect(dictionaries.bn.ti_preparing).toBe("Thinking...");
+    expect(dictionaries.en.ti_preparing).toBe("Thinking...");
+  });
 });

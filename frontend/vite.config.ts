@@ -21,7 +21,16 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
+        // ND-1 (SQA, 4 Dec): index.html is deliberately NOT precached.
+        // With "html" in the pattern, the service worker answered the
+        // first navigation after a deploy with the PREVIOUS build's shell
+        // (old strings, old fixes) until the new worker activated — the
+        // page first painted in the old language/content, then flipped.
+        // JS/CSS are content-hashed and immutable, so they stay cached;
+        // the shell is always fetched fresh, so the first paint is
+        // always the deployed build. navigateFallback still serves the
+        // fresh shell from the network for deep links.
+        globPatterns: ["**/*.{js,css,svg,png,ico}"],
         navigateFallback: "/index.html",
         // A direct navigation to an API or upload URL (e.g. a friend opening
         // a shared listing image) must reach the backend, not be answered
@@ -35,11 +44,17 @@ export default defineConfig({
     // Vite 6 rejects requests whose Host it does not know ("Blocked
     // request. This host is not allowed"). The devtunnel relay rewrites
     // Host to localhost by default, so a VS Code tunnel works without
-    // this — but any tunnel that preserves the host (ngrok, cloudflared,
-    // or `devtunnel update --host-header unchanged`) would be blocked.
-    // Allow devtunnel subdomains up front so sharing the dev server
-    // never fails on the host check. Dev-only; no production effect.
-    allowedHosts: [".devtunnels.ms"],
+    // this — but any tunnel that preserves the host is blocked (verified
+    // 3 Dec: localtunnel `*.loca.lt` got the blocked page). Allow the
+    // common free tunnels up front so sharing the dev server never fails
+    // on the host check. Dev-only; no production effect.
+    allowedHosts: [
+      ".devtunnels.ms",
+      ".loca.lt",
+      ".trycloudflare.com",
+      ".ngrok-free.app",
+      ".ngrok.io",
+    ],
     proxy: {
       "/api": "http://127.0.0.1:8000",
       // Uploaded listing images are served by the backend at /uploads/*.

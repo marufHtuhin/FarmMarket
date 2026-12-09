@@ -29,7 +29,7 @@ what is *not* verified or needs real keys/datasets, see [LIMITATIONS.md](LIMITAT
 
 Optional integrations (all degrade to labelled fallbacks when absent):
 
-- **Google Gemini** (`GEMINI_API_KEY`) — Krishi Bondhu assistant answers.
+- **OpenRouter** (`OPENROUTER_API_KEY`) — Krishi Bondhu assistant answers (free models).
 - **Open-Meteo** (no key) — hub weather in forecasts, logistics derating,
   advisor context and the Weather page. (OpenWeatherMap /
   `OPENWEATHER_API_KEY` is legacy and ignored since 2026-11-17.)
@@ -90,7 +90,7 @@ predate the router split (`/api/v1/transporters` directory, `/api/v1/orders/{id}
 | `forecast.py` | Prophet + scikit-learn forecasts, hubs |
 | `vision.py` | photo grading (sklearn + optional torch) |
 | `advisor.py` | legacy template/Anthropic advisor |
-| `assistant.py` | Gemini chat (template fallback uses RAG notes), photo disease detection via Gemini vision (`/chat-image`, no template fallback), conversation history |
+| `assistant.py` | OpenRouter chat (template fallback uses RAG notes), photo disease detection via OpenRouter vision (`/chat-image`, no template fallback), conversation history |
 | `data_sources.py` | admin data-source status + sync |
 | `logistics.py` | heuristic plan + OR-Tools optimize |
 | `twin.py` | batches, events, devices, readings, seal, verify, QR, alerts, public view |
@@ -104,7 +104,7 @@ predate the router split (`/api/v1/transporters` directory, `/api/v1/orders/{id}
 | `matching.py` | Deterministic weighted supply/demand scoring (not ML) |
 | `forecasting.py`, `sklearn_forecast.py` | Prophet + RandomForest price forecasts, back-tested vs naive baselines |
 | `vision.py`, `torch_vision.py` | sklearn RandomForest baseline; optional PyTorch inference |
-| `advisor.py`, `gemini_assistant.py`, `rag.py` | Template/Anthropic advisor; Gemini chat; TF-IDF/cosine RAG over `docs/knowledge/` |
+| `advisor.py`, `openrouter_assistant.py`, `rag.py` | Template/Anthropic advisor; OpenRouter chat; TF-IDF/cosine RAG over `docs/knowledge/` |
 | `logistics.py`, `ortools_routing.py` | Heuristic planner; OR-Tools VRP (capacity, time windows, refrigeration) |
 | `twin.py` | Hash-chained ledger, HMAC sensor ingestion, Merkle sealing, alerts |
 | `datasources.py` | FAOSTAT/World Bank/OpenWeather adapters |
@@ -151,19 +151,19 @@ working for backward compatibility (see LIMITATIONS.md).
   matrix. No trained model ships. Inference tries torch first per task and
   falls back to the sklearn baseline; when neither exists the API returns a
   clear "model not trained" status (never fake accuracy).
-- **Assistant**: Gemini over plain HTTPS REST (httpx, key from env only —
+- **Assistant**: OpenRouter over plain HTTPS REST (httpx, key from env only —
   the `google-generativeai` SDK's gRPC transport hung indefinitely from
-  the user's network, so it was removed 2026-11-16), answering from its
-  own knowledge like the Gemini app (stored price rows are still included
-  for price questions; the RAG notes were removed from the Gemini prompt
-  2026-11-17 at the user's request). Template fallback built from the
-  notes (RAG-lite TF-IDF/cosine over `docs/knowledge/`) when no key is
-  set or Gemini fails. Answers never invent prices, weather or facts.
-  Photo disease detection (`POST /api/v1/assistant/chat-image`) sends a
-  crop photo to Gemini vision over the same REST transport and returns a
-  structured cause/solution/prevention analysis — with no template
-  fallback: no key is a 503 and a Gemini failure is a 502, never a
-  fabricated diagnosis.
+  the user's network, so it was removed 2026-11-16; OpenRouter replaced the
+  direct Gemini calls 2026-12-01), answering from its own knowledge
+  (stored price rows are still included for price questions; the RAG notes
+  were removed from the prompt 2026-11-17 at the user's request). Template
+  fallback built from the notes (RAG-lite TF-IDF/cosine over
+  `docs/knowledge/`) when no key is set or OpenRouter fails. Answers never
+  invent prices, weather or facts. Photo disease detection
+  (`POST /api/v1/assistant/chat-image`) sends a crop photo to OpenRouter
+  vision over the same REST transport and returns a structured
+  cause/solution/prevention analysis — with no template fallback: no key is
+  a 503 and an OpenRouter failure is a 502, never a fabricated diagnosis.
 
 ## Logistics
 
@@ -215,7 +215,7 @@ endpoint is invented.
 All settings via environment (see `backend/.env.example`): `DATABASE_URL`,
 `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `REFRESH_TOKEN_EXPIRE_DAYS`,
 `ASSISTANT_RATE_LIMIT_PER_MIN`, `UPLOAD_DIR`, `HUB_PROFILE`
-(bangladesh/sub_saharan), `GEMINI_API_KEY`,
+(bangladesh/sub_saharan), `OPENROUTER_API_KEY`,
 `OSRM_BASE_URL`, `PUBLIC_BASE_URL`, `MODEL_DIR`, `ANTHROPIC_API_KEY`.
 
 A startup sanitizer in `backend/app/__init__.py` strips bracketed IPv6

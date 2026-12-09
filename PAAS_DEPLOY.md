@@ -68,8 +68,8 @@ In the API service → **Variables**, add:
 | `ENVIRONMENT` | `production` |
 | `FRONTEND_ORIGINS` | `https://<your-app-domain>` (see step 4 — set after the domain exists) |
 | `PUBLIC_BASE_URL` | `https://<your-app-domain>` (same) |
-| `GEMINI_API_KEY` | (optional) your key — live Krishi Bondhu |
-| `GEMINI_TIMEOUT_S` | `20` (raise to `45` if the assistant keeps timing out) |
+| `OPENROUTER_API_KEY` | (optional) your OpenRouter key — live Krishi Bondhu |
+| `OPENROUTER_TIMEOUT_S` | `20` (raise to `45` if the assistant keeps timing out) |
 | `OPENWEATHER_API_KEY` | **Legacy, ignored** — weather uses keyless Open-Meteo; do not set |
 | `SCHEDULER_ENABLED` | `true` — enables the in-app daily price-freshness check (off by default; keep 1 replica — the scheduler runs in-process) |
 
@@ -125,7 +125,7 @@ SELECT id, email, role FROM users WHERE email = 'you@example.com';
 
 3. Log out and back in (a new JWT is needed for the new role), then open
    the Admin dashboard. As admin you can also check
-   `GET /api/v1/assistant/status` to see whether Gemini is live.
+   `GET /api/v1/assistant/status` to see whether OpenRouter is live.
 
 ## Render path
 
@@ -188,7 +188,7 @@ the better pick if the app stays live after the hackathon.
   - `FRONTEND_ORIGINS` and `PUBLIC_BASE_URL` — use
     `https://farmmarket.onrender.com` for now, then correct them after the
     first deploy (see step 3).
-  - `GEMINI_API_KEY` — optional; leave blank if
+  - `OPENROUTER_API_KEY` — optional; leave blank if
     you don't have a key yet. (Weather needs no key: Open-Meteo is keyless.)
   - `BREVO_API_KEY` — email for password reset + registration
     verification on Render **free** (see "Email setup" below). Render
@@ -331,7 +331,7 @@ Notes:
 | Health + DB | `GET /api/health` | 200, `{"status": "ok", "project": "FARMMARKET", "db": "ok"}` |
 | Site loads | Open the public URL | Marketplace with listings (empty until farmers list) |
 | Auth works | Register + log in | Dashboard opens; refresh keeps you logged in |
-| Gemini live? | Admin → `GET /api/v1/assistant/status` | `key_configured: true`, `last_gemini_error: null`, and a chat answer with `"mode": "gemini"` |
+| OpenRouter live? | Admin → `GET /api/v1/assistant/status` | `key_configured: true`, `last_openrouter_error: null`, and a chat answer with `"mode": "openrouter"` |
 | Uploads persist | Upload a listing photo, redeploy, check it | Photo still there (volume/disk attached) |
 
 ## Troubleshooting
@@ -344,7 +344,7 @@ Notes:
 | CORS errors in the browser console | `FRONTEND_ORIGINS` must exactly equal the public URL (`https://...`, no trailing slash, no `*`). Fix the variable and redeploy. |
 | "Refusing to start in production" in logs | `SECRET_KEY` missing/short/demo, or `DATABASE_URL` is SQLite. Fix the variables. |
 | Photos disappear after redeploy | No volume/disk attached (Railway step 5 / Render disk in `render.yaml`). |
-| Assistant always in template mode | Admin → `/api/v1/assistant/status`: `last_gemini_error` names the cause. Timeout → set `GEMINI_TIMEOUT_S=45` and redeploy. |
+| Assistant always in template mode | Admin → `/api/v1/assistant/status`: `last_openrouter_error` names the cause. Timeout → set `OPENROUTER_TIMEOUT_S=45` and redeploy. |
 | `/logistics/optimize` returns 503 | OR-Tools missing from the image — deploy an older build? The current Dockerfile installs `requirements-ortools.txt`; redeploy from the latest zip. Locally: in the venv, from `backend/`, run `pip install -r requirements-ortools.txt`. |
 | Render free service slow to wake | Free services spin down after 15 min idle; first load takes ~30–50s. Starter plan stays warm. |
 | Weather page says "unavailable" on Render | Open-Meteo's free limits are counted per IP — Render's shared outbound IP can hit the daily limit (429) even though the API is healthy. The Weather page now falls back to fetching Open-Meteo directly from the visitor's browser, so it keeps working. The Render log line `Open-Meteo request failed` shows the server-side cause. |

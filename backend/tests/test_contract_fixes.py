@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import register
+from conftest import approve_product, register
 from app import models
 from app.security import hash_password
 
@@ -25,12 +25,17 @@ def add_product(client, headers, **over):
     body = {"name": "Tomato", "quantity": 100, "unit": "kg",
             "price_per_unit": 30, "district": "Gazipur"}
     body.update(over)
-    return client.post("/api/v1/products", headers=headers, json=body)
+    r = client.post("/api/v1/products", headers=headers, json=body)
+    if r.status_code == 200:
+        # v7.31: API-created posts start pending; approve so buyers can
+        # use them downstream (offers/orders/matches need a live post).
+        approve_product(r.json()["id"])
+    return r
 
 
 def place_order(client, buyer_headers, pid, quantity=10):
     r = client.post("/api/v1/orders", headers=buyer_headers,
-                    json={"product_id": pid, "quantity": quantity})
+                    json={"product_id": pid, "quantity": quantity, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 200, r.text
     return r.json()["order_id"]
 

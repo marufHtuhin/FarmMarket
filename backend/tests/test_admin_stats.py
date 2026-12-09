@@ -6,7 +6,7 @@ while the frontend reads total_users/total_products/total_orders/
 total_revenue/users_by_role. These tests pin the frontend contract and
 the recent_activity feed with seeded data.
 """
-from conftest import register
+from conftest import approve_product, register
 from app import models
 from app.security import create_access_token, hash_password
 
@@ -25,12 +25,14 @@ def _add_product(client, headers, name="Tomato", quantity=100, price=30):
                     json={"name": name, "quantity": quantity, "unit": "kg",
                           "price_per_unit": price, "district": "Gazipur"})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so buyers can use them
+    return pid
 
 
 def _place_order(client, buyer_headers, pid, quantity=10):
     r = client.post("/api/v1/orders", headers=buyer_headers,
-                    json={"product_id": pid, "quantity": quantity})
+                    json={"product_id": pid, "quantity": quantity, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 200, r.text
     return r.json()["order_id"]
 
@@ -85,6 +87,31 @@ def test_stats_recent_activity_newest_first(client, db):
     stamps = [i["created_at"] for i in feed]
     assert stamps == sorted(stamps, reverse=True)
     assert len(feed) <= 8
+
+
+def test_stats_recent_activity_structured_detail(client, db):
+    """ND-2 (SQA, 4 Dec): the feed sends each detail part structured so
+    the frontend can translate it — the pre-formatted English `detail`
+    string is no longer the only source. A user item carries its role
+    code, an order item its product/quantity/unit, a product item its
+    district."""
+    farmer = register(client, "f@x.t", "farmer")
+    buyer = register(client, "b@x.t", "buyer")
+    admin = _make_admin(db)
+    pid = _add_product(client, farmer, name="Tomato", quantity=100, price=30)
+    oid = _place_order(client, buyer, pid, quantity=10)
+
+    stats = client.get("/api/v1/admin/stats", headers=admin).json()
+    feed = stats["recent_activity"]
+    order_item = next(i for i in feed if i["kind"] == "order")
+    assert order_item["title"] == f"#{oid}"
+    assert order_item["detail_product"] == "Tomato"
+    assert order_item["detail_quantity"] == 10
+    assert order_item["detail_unit"] == "kg"
+    product_item = next(i for i in feed if i["kind"] == "product")
+    assert product_item["detail_district"] == "Gazipur"
+    user_item = next(i for i in feed if i["kind"] == "user")
+    assert user_item["detail_role"] in {"farmer", "buyer", "admin"}
 
 
 def test_stats_requires_admin(client, db):

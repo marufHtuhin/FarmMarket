@@ -1,9 +1,9 @@
-"""Admin registry of external data sources (Phase 3).
+"""Admin registry of external data sources.
 
-The table self-seeds on first read with the six known sources. Endpoints are
-never invented: a source with no public API gets an empty endpoint and a
-status that says so. Sync is only automatic for World Bank (a real bounded
-API call); every other source honestly reports that it needs manual download.
+The registry heals/upserts on read so existing databases show the actual
+configured integrations: BazarDor, DAM via Dordekha, Open-Meteo and World
+Bank have bounded live checks; FAOSTAT, CGIAR and PlantVillage remain
+manual dataset sources. OpenWeatherMap is no longer displayed.
 
 The registry and sync logic live in services/datasources/sync.py, shared
 with the in-app scheduler; this module is only the HTTP surface.
@@ -19,8 +19,8 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..database import get_db
 from ..security import require_role
-from ..services.datasources.sync import (SEED_SOURCES, ensure_seeded,
-                                        sync_source)
+from ..services.datasources.sync import (REGISTRY_ORDER, SEED_SOURCES,
+                                        ensure_seeded, sync_source)
 
 __all__ = ["router", "SEED_SOURCES", "ensure_seeded"]
 
@@ -41,8 +41,8 @@ def _serialize(row: models.ExternalDataSource) -> dict:
 
 @router.get("")
 def list_data_sources(db: Session = Depends(get_db), user=Depends(admin)):
-    ensure_seeded(db)
-    rows = db.query(models.ExternalDataSource).order_by(models.ExternalDataSource.id).all()
+    rows = ensure_seeded(db)
+    rows.sort(key=lambda r: REGISTRY_ORDER.get(r.kind, len(REGISTRY_ORDER)))
     return [_serialize(r) for r in rows]
 
 

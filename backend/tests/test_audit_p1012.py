@@ -18,7 +18,7 @@ from app.database import engine
 from app.main import _client_ip, docs_enabled
 from app.security import create_access_token, hash_password
 from app.services.rate_limit import forgot_limiter, login_limiter
-from tests.conftest import register
+from tests.conftest import approve_product, register
 
 
 # ---------------------------------------------------------------- helpers
@@ -40,7 +40,9 @@ def _product(client, farmer, name="Tomato"):
                     json={"name": name, "quantity": 100, "unit": "kg",
                           "price_per_unit": 30, "district": "Gazipur"})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so buyers can use them
+    return pid
 
 
 def _jpeg_bytes(pad_to=None):
@@ -95,7 +97,7 @@ def test_orders_my_transporter_sees_only_assigned(client, db):
     t2 = register(client, "t2@x.t", "transporter")
     pid = _product(client, farmer)
     oid = client.post("/api/v1/orders", headers=buyer,
-                      json={"product_id": pid, "quantity": 1}).json()["order_id"]
+                      json={"product_id": pid, "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).json()["order_id"]
     # Delivery assignment requires an accepted order (audit fix B2).
     assert client.patch(f"/api/v1/orders/{oid}/status", headers=farmer,
                         json={"status": "accepted"}).status_code == 200
@@ -120,7 +122,7 @@ def test_twin_events_restricted_for_transporters(client, db):
     t2 = register(client, "t2@x.t", "transporter")
     pid = _product(client, farmer)
     oid = client.post("/api/v1/orders", headers=buyer,
-                      json={"product_id": pid, "quantity": 1}).json()["order_id"]
+                      json={"product_id": pid, "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).json()["order_id"]
     # Delivery assignment requires an accepted order (audit fix B2).
     assert client.patch(f"/api/v1/orders/{oid}/status", headers=farmer,
                         json={"status": "accepted"}).status_code == 200

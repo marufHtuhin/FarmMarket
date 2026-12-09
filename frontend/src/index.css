@@ -2,13 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Design-system tokens (mirror tailwind.config.js). Use these variables in
+   plain CSS below; components use the Tailwind color names instead.
+   Retired in v6 (audit token sprawl): --fm-savegreen, --fm-ink2 (now
+   --fm-ink), --fm-navy, --fm-surface — see tailwind.config.js. */
+:root {
+  --fm-leaf: #1e7a4c;
+  --fm-ghorange: #f48721;
+  /* v7.28 (Maruf, 7 Dec): SEA GREEN — the old #041f1e read black, not
+     green. Keep in sync with navgreen in tailwind.config.js. */
+  --fm-navgreen: #2a7d4f;
+  --fm-ink: #222831;
+  --fm-cream: #fbf9f5;
+  --fm-paper: #edebe3;
+  --fm-forest: #0c3b2e;
+  --fm-marigold: #f2a33c;
+}
+
 html {
   scroll-behavior: smooth;
 }
 
 body {
-  @apply bg-cream text-ink font-sans antialiased;
+  @apply bg-cream font-sans text-ink antialiased dark:bg-night dark:text-paper;
   overflow-x: hidden;
+}
+
+.dark {
+  color-scheme: dark;
 }
 
 #root {
@@ -18,7 +39,7 @@ body {
 /* Leaflet fixes */
 .leaflet-container {
   font-family: inherit;
-  background: #e8f2ea;
+  background: var(--fm-cream);
   z-index: 0;
 }
 
@@ -26,7 +47,7 @@ body {
   width: 26px;
   height: 26px;
   border-radius: 9999px;
-  background: #1e7a4c;
+  background: var(--fm-leaf);
   color: #fff;
   font-weight: 800;
   font-size: 13px;
@@ -37,7 +58,7 @@ body {
 }
 
 .route-depot {
-  background: #f2a33c;
+  background: var(--fm-marigold);
   font-size: 14px;
 }
 
@@ -46,7 +67,7 @@ body {
   height: 30px;
   border-radius: 9999px 9999px 9999px 0;
   transform: rotate(-45deg);
-  background: #0c3b2e;
+  background: var(--fm-forest);
   border: 2px solid #fff;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   display: grid;
@@ -72,19 +93,15 @@ body {
   height: 6px;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: #d8d2ba;
+  background: #e7e0cc;
   border-radius: 9999px;
 }
 
-@keyframes floaty {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
+/* Hide scrollbars on horizontal carousels (category row) while keeping scroll. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
-.floaty {
-  animation: floaty 4s ease-in-out infinite;
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

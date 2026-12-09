@@ -35,9 +35,9 @@ export function PriceProvenance({
   updatedAt?: string | null;
   observedOn?: string | null;
 }) {
-  const { t, fmtDate } = useLang();
-  const ago = timeAgo(updatedAt || observedOn, t);
-  const enteredAgo = updatedAt ? timeAgo(updatedAt, t) : "";
+  const { t, fmtDate, fmtNum } = useLang();
+  const ago = timeAgo(updatedAt || observedOn, t, Date.now(), fmtNum);
+  const enteredAgo = updatedAt ? timeAgo(updatedAt, t, Date.now(), fmtNum) : "";
   const parts: string[] = [];
   if (source) parts.push(`${t("source")}: ${source}`);
   if (observedOn) {

@@ -5,7 +5,7 @@
 #
 # Required variables (compose fails fast with a clear message if any is
 # missing): DOMAIN, SECRET_KEY, MYSQL_ROOT_PASSWORD, FRONTEND_ORIGINS.
-# Optional: GEMINI_API_KEY, OSRM_BASE_URL, HUB_PROFILE.
+# Optional: OPENROUTER_API_KEY, OSRM_BASE_URL, HUB_PROFILE.
 # (OPENWEATHER_API_KEY is legacy/ignored — weather uses keyless Open-Meteo.)
 #
 # Only Caddy is exposed to the host (ports 80/443). The API is reachable
@@ -50,9 +50,9 @@ services:
       TRUST_PROXY: "true"
       HUB_PROFILE: ${HUB_PROFILE:-bangladesh}
       # Optional integrations (empty = clearly-labelled fallback mode):
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
-      GEMINI_TIMEOUT_S: ${GEMINI_TIMEOUT_S:-20}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-google/gemma-4-31b-it:free}
+      OPENROUTER_TIMEOUT_S: ${OPENROUTER_TIMEOUT_S:-20}
       OSRM_BASE_URL: ${OSRM_BASE_URL:-}
       # In-app scheduler (daily price-freshness check): off unless enabled.
       # Set SCHEDULER_ENABLED=true in the root .env to enable it.

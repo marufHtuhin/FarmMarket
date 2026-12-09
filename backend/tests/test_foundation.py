@@ -3,7 +3,7 @@ offers, vehicles, deliveries, admin, catalogs, product detail + images."""
 import numpy as np
 import pytest
 
-from conftest import register, fruit_image
+from conftest import approve_product, register, fruit_image
 from app import models
 from app.security import create_access_token, hash_password
 
@@ -33,7 +33,9 @@ def add_product(client, headers, name="Tomato", quantity=100, price=30):
                     json={"name": name, "quantity": quantity, "unit": "kg",
                           "price_per_unit": price, "district": "Gazipur"})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so buyers can use them
+    return pid
 
 
 def make_offer(client, buyer_headers, pid, quantity=40, price=35):
@@ -96,12 +98,17 @@ def test_logout_revokes(client):
     assert client.post("/api/v1/auth/logout", json={"refresh_token": "unknown"}).status_code == 200
 
 
-# ---------------- auth: password reset ----------------
+# ---------------- auth: password reset (OTP) ----------------
 def test_forgot_and_reset_password(client):
     register(client, "f@x.t", "farmer")
     r = client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
-    assert r.status_code == 200 and "reset_token" in r.json()  # dev + no mailer configured includes it
-    token = r.json()["reset_token"]
+    assert r.status_code == 200 and "reset_code" in r.json()  # dev + no mailer configured includes it
+    code = r.json()["reset_code"]
+    assert len(code) == 6 and code.isdigit()
+    v = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": "f@x.t", "otp": code})
+    assert v.status_code == 200, v.text
+    token = v.json()["reset_token"]
     assert client.post("/api/v1/auth/reset-password",
                        json={"token": token, "new_password": "NewPass1!"}).status_code == 200
     assert login(client, "f@x.t", "NewPass1!")["user"]["email"] == "f@x.t"
@@ -116,7 +123,7 @@ def test_forgot_and_reset_password(client):
 
 def test_forgot_password_unknown_email_no_enumeration(client):
     r = client.post("/api/v1/auth/forgot-password", json={"email": "ghost@x.t"})
-    assert r.status_code == 200 and "reset_token" not in r.json()
+    assert r.status_code == 200 and "reset_code" not in r.json()
 
 
 def test_reset_password_bad_token_400(client):
@@ -167,8 +174,9 @@ def test_offer_accept_creates_order_and_reserves_stock(client):
     orders = client.get("/api/v1/orders/my", headers=buyer).json()
     assert len(orders) == 1 and orders[0]["status"] == "accepted"
     assert orders[0]["unit_price"] == 35 and orders[0]["total_amount"] == 1400
-    # Buyer was notified.
-    assert any("accepted" in n["title"].lower()
+    # Buyer was notified — in Bangla (SQA D10, v7.15: notifications
+    # are stored in Bangla, the UI renders them raw).
+    assert any("অফার গৃহীত হয়েছে" in n["title"]
                for n in client.get("/api/v1/notifications", headers=buyer).json())
     # Offer is no longer pending: a second accept fails.
     assert client.patch(f"/api/v1/offers/{oid}", headers=farmer,
@@ -261,7 +269,7 @@ def test_vehicle_403_for_non_transporter(client):
 def _accepted_order(client, farmer, buyer):
     pid = add_product(client, farmer, quantity=100, price=30)
     oid = client.post("/api/v1/orders", headers=buyer,
-                      json={"product_id": pid, "quantity": 10}).json()["order_id"]
+                      json={"product_id": pid, "quantity": 10, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).json()["order_id"]
     assert client.patch(f"/api/v1/orders/{oid}/status", headers=farmer,
                         json={"status": "accepted"}).status_code == 200
     return oid
@@ -312,7 +320,10 @@ def test_admin_endpoints_403_for_non_admin(client):
 
 
 def test_admin_stats_users_verify_and_audit_logs(client, db):
-    register(client, "f@x.t", "farmer")
+    # v7.31: the shared register() verifies farmers by default, so this
+    # test — which asserts the fresh-registration default (unverified)
+    # and then verifies via the admin endpoint — opts out explicitly.
+    register(client, "f@x.t", "farmer", verify=False)
     register(client, "b@x.t", "buyer")
     register(client, "t@x.t", "transporter")
     admin = auth_headers(make_user(db, "admin@x.t", "admin"))
@@ -333,7 +344,7 @@ def test_admin_stats_users_verify_and_audit_logs(client, db):
     r = client.patch(f"/api/v1/admin/users/{farmer.id}/verify", headers=admin,
                      json={"is_verified": True})
     assert r.status_code == 200 and r.json()["is_verified"] is True
-    logs = client.get("/api/v1/admin/audit-logs", headers=admin).json()
+    logs = client.get("/api/v1/admin/audit-logs", headers=admin).json()["items"]
     assert any(l["action"] == "user_verified" for l in logs)
 
 
@@ -343,8 +354,10 @@ def test_countries_returns_six(client):
     assert [c["code"] for c in rows] == ["BD", "KE", "NG", "GH", "TZ", "UG"]
     by_code = {c["code"]: c for c in rows}
     assert by_code["BD"]["currency"] == "BDT"
+    # v7.26: all eight divisions — Barishal, Rangpur and Mymensingh joined.
     assert [h["name"] for h in by_code["BD"]["hubs"]] == [
-        "Dhaka", "Chattogram", "Rajshahi", "Khulna", "Sylhet"]
+        "Dhaka", "Chattogram", "Khulna", "Rajshahi",
+        "Barishal", "Sylhet", "Rangpur", "Mymensingh"]
     assert by_code["KE"]["hubs"][0]["name"] == "Nairobi"
     assert by_code["KE"]["currency"] == "KES"
     assert by_code["NG"]["currency"] == "NGN" and by_code["GH"]["currency"] == "GHS"
@@ -374,7 +387,10 @@ def test_crops_catalog_fallback_and_db(client, db):
 
 # ---------------- product detail + images ----------------
 def test_product_detail_returns_farmer_images_and_farm(client, db):
-    farmer = register(client, "f@x.t", "farmer")
+    # v7.31: asserts the embedded farmer's is_verified is False — the
+    # fresh-registration default — so this farmer opts out of the shared
+    # register()'s default verification.
+    farmer = register(client, "f@x.t", "farmer", verify=False)
     fid = client.post("/api/v1/farms", headers=farmer, json={"name": "My Farm"}).json()["id"]
     farmer_user = db.query(models.User).filter_by(email="f@x.t").first()
     p = models.Product(farmer_id=farmer_user.id, farm_id=fid, name="Tomato",

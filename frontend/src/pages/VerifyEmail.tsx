@@ -47,18 +47,18 @@ export function VerifyEmailPage() {
   const resend = useMutation({
     mutationFn: () => authApi.resendVerification(),
     onSuccess: () => toast(t("verifyEmailResent"), "success"),
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   return (
     <div className="mx-auto max-w-md py-8">
       <Card className="p-6 sm:p-8">
-        <h1 className="font-display text-2xl font-extrabold text-forest">{t("verifyEmailTitle")}</h1>
+        <h1 className="font-display text-2xl font-extrabold text-forest dark:text-paper">{t("verifyEmailTitle")}</h1>
 
         {status === "verifying" && (
           <div className="mt-6 flex flex-col items-center gap-3 py-6 text-center">
             <Spinner />
-            <p className="text-sm text-muted">{t("verifyEmailVerifying")}</p>
+            <p className="text-sm text-muted dark:text-nightmuted">{t("verifyEmailVerifying")}</p>
           </div>
         )}
 
@@ -66,7 +66,7 @@ export function VerifyEmailPage() {
           <div className="mt-6 text-center">
             <CheckCircle2 className="mx-auto h-12 w-12 text-leaf" />
             <p className="mt-4 font-bold">{t("verifyEmailSuccess")}</p>
-            <p className="mt-1 text-sm text-muted">{t("verifyEmailSuccessNote")}</p>
+            <p className="mt-1 text-sm text-muted dark:text-nightmuted">{t("verifyEmailSuccessNote")}</p>
             <Button
               className="mt-6 w-full"
               size="lg"
@@ -83,7 +83,7 @@ export function VerifyEmailPage() {
             <p className="mt-4 font-bold">{t("verifyEmailInvalid")}</p>
             {user ? (
               <>
-                <p className="mt-1 text-sm text-muted">{t("emailNotVerifiedAction")}</p>
+                <p className="mt-1 text-sm text-muted dark:text-nightmuted">{t("emailNotVerifiedAction")}</p>
                 <Button
                   className="mt-6 w-full"
                   size="lg"
@@ -95,7 +95,7 @@ export function VerifyEmailPage() {
               </>
             ) : (
               <p className="mt-4 text-sm">
-                <Link to="/login" className="font-bold text-leaf hover:underline">
+                <Link to="/login" className="font-bold text-ghorange hover:underline">
                   {t("backToLogin")}
                 </Link>
               </p>
@@ -105,10 +105,10 @@ export function VerifyEmailPage() {
 
         {status === "no-token" && (
           <div className="mt-6 text-center">
-            <MailCheck className="mx-auto h-12 w-12 text-muted" />
+            <MailCheck className="mx-auto h-12 w-12 text-muted dark:text-nightmuted" />
             <p className="mt-4 font-bold">{t("verifyEmailNoToken")}</p>
             <p className="mt-4 text-sm">
-              <Link to="/login" className="font-bold text-leaf hover:underline">
+              <Link to="/login" className="font-bold text-ghorange hover:underline">
                 {t("backToLogin")}
               </Link>
             </p>

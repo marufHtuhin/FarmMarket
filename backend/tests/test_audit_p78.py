@@ -14,7 +14,7 @@ from PIL import Image
 
 from conftest import fruit_image, register
 from app import models
-from app.services import gemini_assistant as GA
+from app.services import openrouter_assistant as GA
 from app.services import rag
 from app.services import sklearn_forecast as SK
 from app.services import twin as T
@@ -71,14 +71,32 @@ def test_match_time_score_grades_availability_slack():
 
 def test_match_reasons_describe_actual_outcomes():
     full = calculate_match(demand(), product())
-    assert "Full quantity available" in full["reasons"]
-    assert "Price is within buyer budget" in full["reasons"]
+    codes = [r["code"] for r in full["reasons"]]
+    assert "full_quantity" in codes
+    assert "price_within_budget" in codes
     partial = calculate_match(demand(), product(quantity=100, price_per_unit=80,
                                                 district="Dhaka"))
-    assert any("Partial quantity" in r for r in partial["reasons"])
-    assert any("above buyer budget" in r for r in partial["reasons"])
-    assert "Different district" in partial["reasons"]
+    codes = [r["code"] for r in partial["reasons"]]
+    assert "partial_quantity" in codes
+    assert "price_above_budget" in codes
+    assert "different_district" in codes
     assert partial["score"] < full["score"]
+
+
+def test_match_partial_percent_is_floored_not_rounded():
+    """SQA D10 (4 Dec): a 99.6% quantity score was formatted with :.0f
+    as "100%" next to the word "Partial" — a contradiction. The reason
+    payload carries the floored int, so the UI can never print 100%
+    for a partial match."""
+    partial = calculate_match(demand(), product(quantity=498, price_per_unit=30,
+                                                district="Gazipur"))
+    pct = {r["code"]: r.get("pct") for r in partial["reasons"]}
+    assert pct["partial_quantity"] == 99  # 498/500 = 99.6 -> floored to 99
+    # A pricey product floors its price percent the same way:
+    pricey = calculate_match(demand(), product(quantity=600, price_per_unit=53,
+                                               district="Gazipur"))
+    pct2 = {r["code"]: r.get("pct") for r in pricey["reasons"]}
+    assert pct2["price_above_budget"] == 75  # 40/53*100 = 75.47 -> 75
 
 
 def test_match_ranking_prefers_cheaper_closer_fuller_supply():
@@ -233,7 +251,7 @@ def test_vision_truncated_and_garbage_images_rejected():
 
 # ---------------------------------------------------------------- assistant
 def test_assistant_bengali_template_reply_is_labelled(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     out = GA.generate_reply("টমেটো কিভাবে সংরক্ষণ করব?", "bn",
                             rag.retrieve("টমেটো সংরক্ষণ"), [])
     assert out["mode"] == "template"
@@ -243,7 +261,13 @@ def test_assistant_bengali_template_reply_is_labelled(monkeypatch):
 def test_assistant_irrelevant_question_invents_nothing(client, db, monkeypatch):
     """An off-topic question gets the honest 'no notes' reply — no invented
     agricultural advice, no prices, no fake confidence."""
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    # v7.27: stub the live BazarDor feed (no test may hit the real upstream).
+    monkeypatch.setattr(
+        "app.services.bazardor.get_prices",
+        lambda: {"source": "openapi.programming-hero.com/api/bazardor",
+                 "fetched_at": "2026-12-07T09:00:00+00:00", "count": 0,
+                 "products": []})
     GA.reset_limiter()
     farmer = register(client, "f@x.t", "farmer")
     r = client.post("/api/v1/assistant/chat", headers=farmer,
@@ -261,8 +285,8 @@ def test_assistant_status_without_key_is_honest(client, db, monkeypatch):
     message, and neither endpoint ever returns key material."""
     from app.security import create_access_token, hash_password
 
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    GA.LAST_GEMINI_ERROR.clear()  # no leaked failure from an earlier test file
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    GA.LAST_OPENROUTER_ERROR.clear()  # no leaked failure from an earlier test file
     admin = models.User(email="a@x.t", name="A", role="admin", district="Dhaka",
                         password_hash=hash_password("Passw0rd!"))
     db.add(admin)
@@ -271,11 +295,11 @@ def test_assistant_status_without_key_is_honest(client, db, monkeypatch):
     s = client.get("/api/v1/assistant/status", headers=h)
     assert s.status_code == 200
     assert s.json() == {"key_configured": False, "model": GA.DEFAULT_MODEL,
-                        "last_gemini_error": None}
+                        "last_openrouter_error": None}
     t = client.post("/api/v1/assistant/test", headers=h)
     assert t.status_code == 200
     assert t.json() == {"ok": False, "mode": "template", "latency_ms": 0,
-                        "error": "GEMINI_API_KEY is not set",
+                        "error": "OPENROUTER_API_KEY is not set",
                         "model": None, "connect_ms": None, "ttfb_ms": None}
 
 

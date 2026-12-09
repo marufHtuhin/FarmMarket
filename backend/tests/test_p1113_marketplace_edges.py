@@ -5,7 +5,7 @@ stock release on reject/cancel incl. sold->available), dashboard empty
 states, and price filters."""
 import pytest
 
-from conftest import register
+from conftest import approve_product, register
 from app import models
 
 
@@ -15,12 +15,14 @@ def add_product(client, headers, name="Tomato", quantity=100, price=30,
                     json={"name": name, "quantity": quantity, "unit": "kg",
                           "price_per_unit": price, "district": district})
     assert r.status_code == 200, r.text
-    return r.json()["id"]
+    pid = r.json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so buyers can use them
+    return pid
 
 
 def place_order(client, headers, pid, quantity=10):
     r = client.post("/api/v1/orders", headers=headers,
-                    json={"product_id": pid, "quantity": quantity})
+                    json={"product_id": pid, "quantity": quantity, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 200, r.text
     return r.json()["order_id"]
 
@@ -32,6 +34,38 @@ def product_quantity(client, pid):
 # ---------------- products: empty + filters ----------------
 def test_products_empty_list(client):
     assert client.get("/api/v1/products").json() == []
+
+
+def test_products_list_includes_created_at(client):
+    # v3: the product list must carry created_at — the frontend's
+    # "New Arrival" badge derives from it.
+    farmer = register(client, "f@x.t", "farmer")
+    add_product(client, farmer, name="Tomato", district="Gazipur")
+    rows = client.get("/api/v1/products").json()
+    assert len(rows) == 1 and rows[0]["created_at"]
+
+
+def test_products_sold_count_counts_live_orders_only(client):
+    # v4: sold_count is the SUM of ordered quantities over live orders
+    # (pending/accepted/completed). A cancelled order releases stock, so
+    # it must not count; the detail endpoint carries the same field.
+    farmer = register(client, "f@x.t", "farmer")
+    buyer = register(client, "b@x.t", "buyer")
+    pid = add_product(client, farmer, name="Tomato", quantity=100, district="Gazipur")
+    assert client.get("/api/v1/products").json()[0]["sold_count"] == 0
+    oid1 = place_order(client, buyer, pid, quantity=10)
+    oid2 = place_order(client, buyer, pid, quantity=5)
+    rows = client.get("/api/v1/products").json()
+    assert rows[0]["sold_count"] == 15
+    assert client.get(f"/api/v1/products/{pid}").json()["sold_count"] == 15
+    # Cancelling the second order drops its quantity out of the count.
+    assert client.patch(f"/api/v1/orders/{oid2}/status",
+                        json={"status": "cancelled"}, headers=buyer).status_code == 200
+    rows = client.get("/api/v1/products").json()
+    assert rows[0]["sold_count"] == 10
+    assert client.get(f"/api/v1/products/{pid}").json()["sold_count"] == 10
+    # The live order still counts (oid1 is untouched by the cancel).
+    assert client.get(f"/api/v1/orders/{oid1}", headers=buyer).json()["status"] == "pending"
 
 
 def test_products_search_and_district_filters(client):
@@ -225,7 +259,7 @@ def test_order_requires_buyer_role(client):
     farmer = register(client, "f@x.t", "farmer")
     pid = add_product(client, farmer)
     r = client.post("/api/v1/orders", headers=farmer,
-                    json={"product_id": pid, "quantity": 1})
+                    json={"product_id": pid, "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 403
 
 
@@ -235,10 +269,10 @@ def test_order_unknown_or_removed_product_404(client):
     pid = add_product(client, farmer)
     assert client.post("/api/v1/orders", headers=buyer,
                        json={"product_id": 999999,
-                             "quantity": 1}).status_code == 404
+                             "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).status_code == 404
     client.delete(f"/api/v1/products/{pid}", headers=farmer)
     assert client.post("/api/v1/orders", headers=buyer,
-                       json={"product_id": pid, "quantity": 1}).status_code == 404
+                       json={"product_id": pid, "quantity": 1, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).status_code == 404
 
 
 def test_order_insufficient_stock_409_and_stock_unchanged(client):
@@ -246,7 +280,7 @@ def test_order_insufficient_stock_409_and_stock_unchanged(client):
     buyer = register(client, "b@x.t", "buyer")
     pid = add_product(client, farmer, quantity=10)
     r = client.post("/api/v1/orders", headers=buyer,
-                    json={"product_id": pid, "quantity": 11})
+                    json={"product_id": pid, "quantity": 11, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"})
     assert r.status_code == 409
     assert product_quantity(client, pid) == 10
     # Exact remaining stock succeeds and flips the listing to sold.
@@ -370,7 +404,7 @@ def test_dashboard_empty_farmer_and_buyer_zeros(client):
                     "total_sales": 0}
     dash = client.get("/api/v1/dashboard", headers=buyer).json()
     assert dash == {"role": "buyer", "total_orders": 0, "open_demands": 0,
-                    "total_spent": 0, "recent_orders": 0}
+                    "total_spent": 0, "delivered_orders": 0}
     assert client.get("/api/v1/dashboard").status_code == 401
 
 

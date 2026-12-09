@@ -249,8 +249,8 @@ def test_reset_email_uses_mailjet(monkeypatch, http_mock):
     _set_mailjet(monkeypatch, SMTP_USER="user@example.com")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://app.example.com")
     _, client, _ = http_mock
-    assert mailer.send_password_reset_email("u@x.t", "tok123") is True
+    assert mailer.send_password_reset_otp_email("u@x.t", "123456") is True
     message = client.post.call_args[1]["json"]["Messages"][0]
-    link = "https://app.example.com/reset-password?token=tok123"
-    assert link in message["TextPart"]
+    assert "123456" in message["TextPart"]
+    assert "reset-password?token=" not in message["TextPart"]
     assert "reset" in message["Subject"].lower()

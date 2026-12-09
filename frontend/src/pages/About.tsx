@@ -12,7 +12,7 @@ export function AboutPage() {
         <p>{t("aboutText1")}</p>
         <p>{t("aboutText2")}</p>
         <p>{t("aboutText3")}</p>
-        <p className="text-sm text-muted">{t("footerNote")}</p>
+        <p className="text-sm text-muted dark:text-nightmuted">{t("footerNote")}</p>
       </Card>
     </div>
   );
@@ -32,25 +32,25 @@ export function HowItWorksPage() {
         {cards.map((c) => (
           <Card key={c.title} className="flex flex-col p-6">
             <span className="grid h-12 w-12 place-items-center rounded-2xl bg-mint text-leaf">{c.icon}</span>
-            <h2 className="mt-4 font-display text-lg font-extrabold text-forest">{c.title}</h2>
-            <p className="mt-2 flex-1 text-sm leading-relaxed text-muted">{c.text}</p>
-            <Link to={c.cta} className="mt-4 text-sm font-bold text-leaf hover:underline">
+            <h2 className="mt-4 font-display text-lg font-extrabold text-forest dark:text-paper">{c.title}</h2>
+            <p className="mt-2 flex-1 text-sm leading-relaxed text-muted dark:text-nightmuted">{c.text}</p>
+            <Link to={c.cta} className="mt-4 text-sm font-bold text-ghorange hover:underline">
               {c.ctaLabel} →
             </Link>
           </Card>
         ))}
       </div>
       <Card className="mt-6 p-6">
-        <h2 className="font-display text-lg font-extrabold text-forest">{t("howItWorksTitle")}</h2>
-        <ol className="mt-4 space-y-3 text-sm leading-relaxed text-muted">
+        <h2 className="font-display text-lg font-extrabold text-forest dark:text-paper">{t("howItWorksTitle")}</h2>
+        <ol className="mt-4 space-y-3 text-sm leading-relaxed text-muted dark:text-nightmuted">
           <li>
-            <b className="text-ink">1. {t("step1Title")} —</b> {t("step1Text")}
+            <b className="text-ink dark:text-paper">1. {t("step1Title")} —</b> {t("step1Text")}
           </li>
           <li>
-            <b className="text-ink">2. {t("step2Title")} —</b> {t("step2Text")}
+            <b className="text-ink dark:text-paper">2. {t("step2Title")} —</b> {t("step2Text")}
           </li>
           <li>
-            <b className="text-ink">3. {t("step3Title")} —</b> {t("step3Text")}
+            <b className="text-ink dark:text-paper">3. {t("step3Title")} —</b> {t("step3Text")}
           </li>
         </ol>
       </Card>

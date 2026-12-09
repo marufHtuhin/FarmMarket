@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LanguageProvider } from "../i18n/LanguageContext";
 import { AuthProvider } from "../contexts/AuthContext";
 import { ToastProvider } from "../contexts/ToastContext";
+import { CartProvider } from "../contexts/CartContext";
+import { CartDrawer } from "../components/cart/CartDrawer";
 
 export function createTestQueryClient() {
   return new QueryClient({
@@ -22,7 +24,12 @@ export function renderWithProviders(ui: ReactElement, { route = "/" }: { route?:
       <LanguageProvider>
         <AuthProvider>
           <ToastProvider>
-            <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
+            <MemoryRouter initialEntries={[route]}>
+              <CartProvider>
+                {children}
+                <CartDrawer />
+              </CartProvider>
+            </MemoryRouter>
           </ToastProvider>
         </AuthProvider>
       </LanguageProvider>

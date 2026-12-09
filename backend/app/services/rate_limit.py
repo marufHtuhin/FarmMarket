@@ -1,6 +1,6 @@
 """Tiny in-process per-key rate limiter (fixed 1-minute window).
 
-Same deque pattern as the assistant limiter in gemini_assistant.py. Used
+Same deque pattern as the assistant limiter in openrouter_assistant.py. Used
 for the public auth endpoints (login / register) to slow credential
 stuffing and mass account creation. Single-node only: each process keeps
 its own counters, which is fine for this deployment (one uvicorn worker
@@ -47,8 +47,17 @@ register_limiter = RateLimiter(limit=30)
 # Chat sends: 30/min/user is generous for a real conversation but caps spam.
 message_limiter = RateLimiter(limit=30)
 # Password-reset requests: 5/min/IP — enough for a real user who mistypes
-# their email, too slow to flood the reset-token table or harvest tokens.
+# their email, too slow to flood the reset-code table or harvest codes.
 forgot_limiter = RateLimiter(limit=5)
+# Reset-code verification: 10/min/IP — a code locks after 5 wrong
+# attempts anyway, so this only bounds cross-code guessing; it is a
+# separate limiter from forgot-password so one flow (request + verify)
+# never starves the other.
+verify_limiter = RateLimiter(limit=10)
+# Guest order tracking is public and unauthenticated: 30/min/IP is
+# generous for a human looking up their orders, but caps sweeping
+# sequential order ids with a known phone number.
+track_limiter = RateLimiter(limit=30)
 # Verification-email resends: 5/min per user (the endpoint is authed, so
 # the key is the user id, not the IP — a shared classroom/devtunnel IP
 # must not let one user exhaust another's resends).
@@ -59,7 +68,9 @@ def reset_auth_limiters() -> None:
     login_limiter.reset()
     register_limiter.reset()
     forgot_limiter.reset()
+    verify_limiter.reset()
     resend_limiter.reset()
+    track_limiter.reset()
 
 
 def reset_message_limiter() -> None:

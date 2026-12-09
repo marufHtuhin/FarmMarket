@@ -14,6 +14,14 @@ from app.services.datasources import openmeteo
 
 TODAY = date(2026, 11, 17)
 
+# Hourly block for the fixture: 15 days x 24h from 2026-11-10T00:00, the
+# shape the Forecast API returns with past_days=7&forecast_days=8.
+# Deterministic patterns so the 24h slice assertions can name values.
+_HOURLY_TIMES = [f"2026-11-{10 + d:02d}T{h:02d}:00" for d in range(15) for h in range(24)]
+_HOURLY_TEMPS = [20.0 + (i % 8) for i in range(360)]
+_HOURLY_PROBS = [30 if i % 9 == 0 else 0 for i in range(360)]
+_HOURLY_CODES = [0 if i % 3 else 1 for i in range(360)]
+
 # One forecast payload covering past 7 days + today + next 7 days (15 days),
 # exactly as the Forecast API returns it with past_days=7&forecast_days=8.
 FORECAST_PAYLOAD = {
@@ -25,6 +33,15 @@ FORECAST_PAYLOAD = {
         "precipitation": 0.0,
         "weather_code": 0,
         "wind_speed_10m": 6.0,
+        "wind_direction_10m": 185,
+        "surface_pressure": 1012.9,
+        "visibility": 7660,
+    },
+    "hourly": {
+        "time": _HOURLY_TIMES,
+        "temperature_2m": _HOURLY_TEMPS,
+        "precipitation_probability": _HOURLY_PROBS,
+        "weather_code": _HOURLY_CODES,
     },
     "daily": {
         "time": ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13",
@@ -41,6 +58,9 @@ FORECAST_PAYLOAD = {
                                           0, 1, 41, 37, 31, 22, 24, 8],
         "weather_code": [53, 51, 0, 0, 0, 3, 3,
                          3, 3, 51, 81, 51, 3, 80, 45],
+        "sunrise": [f"2026-11-{10 + d:02d}T06:05" for d in range(15)],
+        "sunset": [f"2026-11-{10 + d:02d}T17:20" for d in range(15)],
+        "uv_index_max": [5.0 + (i % 3) for i in range(15)],
     },
 }
 
@@ -92,14 +112,24 @@ def test_fetch_weather_parses_past_and_forecast_from_one_call():
     assert data["timezone"] == "Asia/Dhaka"
     assert data["notes"] == []
     assert data["current"] == {
-        "time": "2026-11-17T11:15", "temperature_c": 28.9, "humidity_pct": 51,
+        # v7.24: hub-local wall time is emitted as UTC ISO — 11:15 in
+        # Asia/Dhaka is 05:15 UTC, so the frontend no longer renders the
+        # observation ~6h ahead (17:45 shown as 23:45).
+        "time": "2026-11-17T05:15:00+00:00", "temperature_c": 28.9, "humidity_pct": 51,
         "precipitation_mm": 0.0, "wind_speed_kmh": 6.0,
+        # v7.28: detail-tab values from the extended current block.
+        "wind_direction_deg": 185, "pressure_hpa": 1012.9, "visibility_m": 7660,
         "weather_code": 0, "condition": "clear",
     }
     assert len(data["past"]) == 7
     assert data["past"][0] == {"date": "2026-11-10", "temp_max_c": 31.2,
                                "temp_min_c": 22.7, "rain_mm": 1.1,
-                               "weather_code": 53, "condition": "drizzle"}
+                               "weather_code": 53, "condition": "drizzle",
+                               # v7.28: sunrise/sunset as UTC ISO (06:05 /
+                               # 17:20 Dhaka = 00:05 / 11:20 UTC), UV max.
+                               "sunrise": "2026-11-10T00:05:00+00:00",
+                               "sunset": "2026-11-10T11:20:00+00:00",
+                               "uv_index_max": 5.0}
     assert data["past"][-1]["date"] == "2026-11-16"  # yesterday, not today
     assert "rain_probability_pct" not in data["past"][0]  # meaningless for past
     assert len(data["forecast"]) == 8
@@ -107,7 +137,21 @@ def test_fetch_weather_parses_past_and_forecast_from_one_call():
     assert data["forecast"][3] == {"date": "2026-11-20", "temp_max_c": 24.9,
                                    "temp_min_c": 21.9, "rain_mm": 16.4,
                                    "weather_code": 81, "condition": "rain",
-                                   "rain_probability_pct": 37}
+                                   "rain_probability_pct": 37,
+                                   "sunrise": "2026-11-20T00:05:00+00:00",
+                                   "sunset": "2026-11-20T11:20:00+00:00",
+                                   "uv_index_max": 6.0}
+    # v7.28: the next 24 hourly slots start at the current hub hour
+    # (11:00 on 2026-11-17, index 7*24+11 = 179) and run to 10:00 next
+    # day — the hourly chart's window, sliced here so the payload stays
+    # small. Times are UTC ISO like current.time.
+    assert len(data["hourly"]) == 24
+    assert data["hourly"][0] == {"time": "2026-11-17T05:00:00+00:00",
+                                 "temperature_c": 23.0,
+                                 "precipitation_probability_pct": 0,
+                                 "weather_code": 0, "condition": "clear"}
+    assert data["hourly"][-1]["time"] == "2026-11-18T04:00:00+00:00"
+    assert data["hourly"][-1]["temperature_c"] == 22.0
     # Exactly ONE call, to the Forecast API (not the Archive API), asking
     # for the past window in the same request.
     assert len(client.calls) == 1
@@ -116,6 +160,40 @@ def test_fetch_weather_parses_past_and_forecast_from_one_call():
     assert "archive-api" not in url
     assert params["past_days"] == 7
     assert params["forecast_days"] == 8
+    # v7.28: the extended variables for the detail tabs + hourly chart.
+    assert "wind_direction_10m" in params["current"]
+    assert "surface_pressure" in params["current"]
+    assert "visibility" in params["current"]
+    assert "temperature_2m" in params["hourly"]
+    assert "precipitation_probability" in params["hourly"]
+    assert "sunrise" in params["daily"]
+    assert "sunset" in params["daily"]
+    assert "uv_index_max" in params["daily"]
+
+
+def test_fetch_weather_hourly_missing_yields_empty_list_not_crash():
+    # v7.28: an older/cached payload without the hourly block must not
+    # break the parse — the chart shows its unavailable state instead.
+    sparse = {k: v for k, v in FORECAST_PAYLOAD.items() if k != "hourly"}
+    client = _FakeClient(payload=sparse)
+    data = openmeteo.fetch_weather(23.8103, 90.4125, client=client, today=TODAY)
+    assert data is not None
+    assert data["hourly"] == []
+    assert data["current"]["temperature_c"] == 28.9
+
+
+def test_hub_time_converts_wall_time_to_utc_iso():
+    # v7.24 (SQA, 6 Dec): Open-Meteo's current.time is a hub-local wall
+    # time — 17:45 in Asia/Dhaka rendered as 23:45 because the frontend
+    # treats naive datetimes as UTC. The service must emit UTC ISO.
+    assert openmeteo._hub_time_to_utc_iso("2026-12-06T17:45", "Asia/Dhaka") == "2026-12-06T11:45:00+00:00"
+    assert openmeteo._hub_time_to_utc_iso("2026-11-17T11:15", "Asia/Dhaka") == "2026-11-17T05:15:00+00:00"
+    # An already-offset value converts as-is; unparseable/empty values
+    # pass through untouched — never crash, never invent.
+    assert openmeteo._hub_time_to_utc_iso("2026-11-17T11:15:00+06:00", "Asia/Dhaka") == "2026-11-17T05:15:00+00:00"
+    assert openmeteo._hub_time_to_utc_iso("not-a-time", "Asia/Dhaka") == "not-a-time"
+    assert openmeteo._hub_time_to_utc_iso(None, "Asia/Dhaka") is None
+    assert openmeteo._hub_time_to_utc_iso("2026-11-17T11:15", "No/Such_Zone") == "2026-11-17T11:15"
 
 
 def test_fetch_weather_returns_none_when_api_unreachable():

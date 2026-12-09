@@ -1,16 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { DEMO, clearSession, login, register, setEnglish, stamp } from "./helpers";
+import { DEMO, approveProduct, clearSession, login, register, setEnglish, stamp, verifyUserByEmail } from "./helpers";
 
 /**
  * Core marketplace flow, end to end through the real UI and API:
  * farmer registers -> farm -> listing -> buyer searches -> offer -> farmer
- * accepts -> order -> farmer assigns transporter -> transporter delivers ->
- * farmer creates a batch -> buyer verifies it on the public page.
+ * accepts -> order -> farmer assigns transporter -> transporter delivers.
  *
  * External services (Gemini, OpenWeather, OSRM) run in their documented
  * fallback modes here — no API keys are needed for this flow.
  */
-test("core flow: register to delivery to batch verification", async ({ page }) => {
+test("core flow: register to delivery", async ({ page }) => {
   test.setTimeout(180_000); // long multi-role flow
   await setEnglish(page);
   const s = stamp();
@@ -20,6 +19,9 @@ test("core flow: register to delivery to batch verification", async ({ page }) =
 
   // 1. Farmer registers and creates a farm.
   await register(page, "farmer", farmerEmail, "E2E Farmer");
+  // v7.31: a new farmer is unverified and cannot post — an admin must
+  // verify the seller first (the gate the moderation spec covers).
+  await verifyUserByEmail(page, farmerEmail);
   // P6 step: the new profile page shows the registered identity.
   await page.goto("/profile");
   await expect(page.getByText("E2E Farmer")).toBeVisible();
@@ -58,12 +60,17 @@ test("core flow: register to delivery to batch verification", async ({ page }) =
   const productId = (await createResp.json()).id as number;
   await expect(page).toHaveURL(/\/listings\/mine/);
   await expect(page.locator(`a[href="/marketplace/${productId}"]`)).toBeVisible();
+  // v7.31: the new post is "pending" — invisible to buyers until an
+  // admin approves it. Approve it here so the buyer flow below can see it.
+  await approveProduct(page, productId);
 
   // 3. Buyer registers, searches, and makes an offer.
   await clearSession(page);
   await register(page, "buyer", buyerEmail, "E2E Buyer");
   await page.goto("/marketplace");
-  await page.getByLabel("Search by product name...").fill(cropValue);
+  // Two "Search by product name..." boxes exist (header + page) — the
+  // marketplace's own search lives in <main>.
+  await page.getByRole("main").getByLabel("Search by product name...").fill(cropValue);
   const card = page.locator(`a[href="/marketplace/${productId}"]`).first();
   await expect(card).toBeVisible();
   await card.click();
@@ -120,7 +127,9 @@ test("core flow: register to delivery to batch verification", async ({ page }) =
   await page.getByRole("button", { name: "Assign transporter" }).first().click();
   await expect(page.getByText("Transporter assigned")).toBeVisible();
   // The assigned transporter now renders as a tile (nested object, same fix).
-  await expect(page.locator("dl dd", { hasText: "Transporter" })).toBeVisible();
+  // Two "Transporter" dd elements render (summary + Delivery region) —
+  // either one proves the assignment landed.
+  await expect(page.locator("dl dd", { hasText: "Transporter" }).first()).toBeVisible();
 
   // 6. Transporter picks up, moves, and delivers.
   await clearSession(page);
@@ -162,28 +171,4 @@ test("core flow: register to delivery to batch verification", async ({ page }) =
   await expect(page.locator(`a[href="/orders/${orderId}"]`).first()).toBeVisible();
   await page.goto(`/orders/${orderId}`);
   await expect(page.getByText("completed", { exact: false }).first()).toBeVisible();
-
-  // 7. Farmer creates a Digital Twin batch for the crop.
-  await clearSession(page);
-  await login(page, farmerEmail, "Demo123!");
-  await page.goto("/batches");
-  await page.getByRole("button", { name: "Create batch" }).first().click();
-  await page.getByLabel(/Crop/).selectOption({ index: 1 });
-  await page.getByLabel(/Origin district/).fill("Gazipur");
-  await page.getByLabel(/Quantity \(kg\)/).fill("500");
-  const [batchResp] = await Promise.all([
-    page.waitForResponse(
-      (r) => r.url().includes("/api/v1/twin/batches") && r.request().method() === "POST",
-    ),
-    page.locator("form button[type='submit']").click(),
-  ]);
-  expect(batchResp.status()).toBe(200);
-  const batchCode = (await batchResp.json()).batch_code as string;
-  await expect(page).toHaveURL(`/batches/${batchCode}`);
-
-  // 8. Anyone (no login) can verify the batch on the public page.
-  await clearSession(page);
-  await page.goto(`/verify/${batchCode}`);
-  await expect(page.getByText("Chain intact")).toBeVisible();
-  await expect(page.getByText(batchCode)).toBeVisible();
 });

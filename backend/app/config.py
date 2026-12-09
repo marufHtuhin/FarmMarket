@@ -52,12 +52,17 @@ HUB_PROFILES: dict[str, list[Hub]] = {
         Hub("accra", "Accra", "Ghana", "GHA", 5.6037, -0.1870, "GHS", "Ghana"),
     ],
     # Optional profile matching the original Bangladesh MVP.
+    # v7.26: all eight divisions — Dhaka is the default, the other seven
+    # are the weather page's division selector (Maruf, 7 Dec).
     "bangladesh": [
         Hub("dhaka", "Dhaka", "Bangladesh", "BGD", 23.8103, 90.4125, "BDT", "Bangladesh"),
         Hub("chattogram", "Chattogram", "Bangladesh", "BGD", 22.3569, 91.7832, "BDT", "Bangladesh"),
-        Hub("rajshahi", "Rajshahi", "Bangladesh", "BGD", 24.3745, 88.6042, "BDT", "Bangladesh"),
         Hub("khulna", "Khulna", "Bangladesh", "BGD", 22.8456, 89.5403, "BDT", "Bangladesh"),
+        Hub("rajshahi", "Rajshahi", "Bangladesh", "BGD", 24.3745, 88.6042, "BDT", "Bangladesh"),
+        Hub("barishal", "Barishal", "Bangladesh", "BGD", 22.7010, 90.3535, "BDT", "Bangladesh"),
         Hub("sylhet", "Sylhet", "Bangladesh", "BGD", 24.8949, 91.8687, "BDT", "Bangladesh"),
+        Hub("rangpur", "Rangpur", "Bangladesh", "BGD", 25.7439, 89.2752, "BDT", "Bangladesh"),
+        Hub("mymensingh", "Mymensingh", "Bangladesh", "BGD", 24.7471, 90.4203, "BDT", "Bangladesh"),
     ],
 }
 

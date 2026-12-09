@@ -24,7 +24,7 @@ export function EmailVerificationBanner() {
   const resend = useMutation({
     mutationFn: () => authApi.resendVerification(),
     onSuccess: () => toast(t("verifyEmailResent"), "success"),
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   if (!user || user.email_verified !== false || dismissed) return null;
@@ -49,7 +49,7 @@ export function EmailVerificationBanner() {
       </button>
       <button
         type="button"
-        aria-label="Dismiss"
+        aria-label={t("dismiss")}
         onClick={() => {
           sessionStorage.setItem(DISMISSED_KEY, "1");
           setDismissed(true);

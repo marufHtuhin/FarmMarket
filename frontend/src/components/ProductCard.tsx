@@ -1,79 +1,137 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { MapPin, ShoppingCart, Handshake, BadgeCheck } from "lucide-react";
+import { Handshake, MapPin, ShoppingCart } from "lucide-react";
 import type { Product } from "../services/api";
 import { useLang } from "../i18n/LanguageContext";
 import { useAuth } from "../contexts/AuthContext";
-import { productEmoji, productPhoto } from "../utils/crops";
+import { useCart } from "../contexts/CartContext";
+import { displayName, districtName, resolveProductImage } from "../utils/crops";
 import { unitLabel } from "../utils/format";
 import { Button } from "./ui/core";
-import { OrderModal } from "./OrderModal";
+import { ProductImage } from "./ui/ProductImage";
 import { OfferModal } from "./OfferModal";
 
-export function ProductCard({ product }: { product: Product }) {
+/**
+ * Product card, GhorerBazar anatomy: white card with a 1px light-grey
+ * border, 8px radius and a soft shadow; square-ish photo; "Best Selling"
+ * orange pill top-left (only when the parent marks this product a top
+ * seller from REAL sold_count data), "New Arrival" pill (only when the
+ * parent marks this product one of the newest 4 by created_at — the
+ * prop is the rule; without it, a 3-day fallback applies so a fresh
+ * seed never lights up every card), weight badge (white pill, top
+ * right), bold ORANGE price, and a full-width white button with an orange
+ * border that adds the product to the real cart (CartContext).
+ *
+ * Deliberately absent: no discount/Save pill or struck old price — the
+ * Product type carries no previous-price field, so no discount is ever
+ * invented. No stars, no description, no emoji. The seller name IS
+ * shown (v7): a card without one reads like a catalogue photo.
+ *
+ * The action button adds to the real cart (CartContext) — it does NOT
+ * open any order modal (the old OrderModal was deleted in v5); the
+ * single-item path is ProductDetail BUY NOW → cart checkout. Guests
+ * can add to the cart too — checkout prompts sign-in. Offers stay
+ * buyer-only.
+ */
+export function ProductCard({ product, bestSeller = false, newArrival }: { product: Product; bestSeller?: boolean; newArrival?: boolean }) {
   const { t, fmtNum, lang } = useLang();
   const { user } = useAuth();
-  const [orderOpen, setOrderOpen] = useState(false);
+  const { add } = useCart();
   const [offerOpen, setOfferOpen] = useState(false);
 
-  const imgSrc =
-    product.image_url && /^https?:\/\//i.test(product.image_url)
-      ? product.image_url
-      : product.images?.[0]?.url || productPhoto(product.name);
+  const imgSrc = resolveProductImage(product);
+  const sellerName = product.farmer?.name || product.farmer_name || "";
   const lowStock = product.quantity > 0 && product.quantity <= 5;
+  // "New Arrival" = one of the newest 4 listings by created_at (parent
+  // passes the prop, mirroring the bestSeller pattern). Without the prop,
+  // fall back to a tight 3-day window — the old 14-day rule lit up all
+  // 10 seed products at once, which is exactly the noise Maruf flagged.
+  const isNew =
+    newArrival ??
+    (!!product.created_at &&
+      Date.now() - new Date(product.created_at).getTime() < 3 * 24 * 60 * 60 * 1000);
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-3xl border border-line bg-white shadow-card transition hover:-translate-y-1 hover:shadow-lift">
-      <Link to={`/marketplace/${product.id}`} className="relative block h-44 shrink-0 overflow-hidden bg-gradient-to-br from-[#e7f3e8] via-[#f6f3e2] to-[#fdf3d7]">
-        <span className="absolute inset-0 grid place-items-center text-6xl">{productEmoji(product.name)}</span>
-        {imgSrc && (
-          <img
-            src={imgSrc}
-            alt={product.name}
-            loading="lazy"
-            className="absolute inset-0 h-full w-full object-cover"
-            onError={(e) => (e.currentTarget.style.display = "none")}
-          />
-        )}
-        <span className="absolute bottom-3 left-3 rounded-full bg-marigold px-3.5 py-1.5 font-display text-base font-extrabold text-[#2e2110] shadow-lg">
-          ৳{fmtNum(product.price_per_unit)}
-          <small className="text-xs font-bold">/{unitLabel(product.unit, lang)}</small>
+    <article className="flex flex-col overflow-hidden rounded-lg border border-black/10 bg-white shadow-card transition-shadow hover:shadow-lift dark:border-nightline dark:bg-nightcard dark:shadow-none dark:hover:shadow-none">
+      <Link to={`/marketplace/${product.id}`} className="relative block aspect-[4/3] shrink-0 overflow-hidden bg-cream">
+        <ProductImage
+          src={imgSrc}
+          alt={displayName(product.name, lang)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+        <span className="absolute left-2.5 top-2.5 flex flex-col items-start gap-1.5">
+          {bestSeller && (
+            <span className="rounded-full bg-ghorange px-2.5 py-1 text-[11px] font-extrabold text-white shadow-sm">
+              {t("gb_bestSelling")}
+            </span>
+          )}
+          {isNew && (
+            <span className="rounded-full border border-ghorange bg-white px-2.5 py-1 text-[11px] font-extrabold text-ghorange shadow-sm">
+              {t("gb_newArrival")}
+            </span>
+          )}
+          {lowStock && (
+            <span className="rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow-sm">
+              {t("lowStock")}
+            </span>
+          )}
+          {product.quantity === 0 && (
+            <span className="rounded-full bg-ink px-2.5 py-1 text-[11px] font-extrabold text-white shadow-sm">
+              {t("stockOut")}
+            </span>
+          )}
         </span>
-        {lowStock && (
-          <span className="absolute right-3 top-3 rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow">
-            {t("lowStock")}
-          </span>
-        )}
+        <span className="absolute right-2.5 top-2.5 rounded-full border border-black/10 bg-white px-2.5 py-1 text-[11px] font-bold text-forest shadow-sm">
+          {unitLabel(product.unit, lang)}
+        </span>
       </Link>
-      <div className="flex flex-1 flex-col p-5">
+      <div className="flex flex-1 flex-col p-4">
         <Link to={`/marketplace/${product.id}`}>
-          <h3 className="font-display text-xl font-extrabold hover:text-leaf">{product.name}</h3>
+          <h3 className="line-clamp-2 text-base font-bold leading-snug text-forest hover:text-ghorange dark:text-paper">
+            {displayName(product.name, lang)}
+          </h3>
         </Link>
-        <p className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="inline-flex items-center gap-1 rounded-full bg-mint px-2.5 py-1 font-bold text-forest">
-            <MapPin className="h-3 w-3" /> {product.district}
+        {/* Seller name on the card (v7): the detail page already shows
+            it — a card without a seller reads like a catalogue photo. */}
+        {sellerName && (
+          <p className="mt-1 truncate text-xs font-semibold text-muted dark:text-nightmuted">
+            {t("gb_seller")}:{" "}{sellerName}
+          </p>
+        )}
+        <p className="mt-2 flex items-baseline gap-1">
+          <span className="text-[17px] font-extrabold leading-none text-ghorange">
+            ৳{fmtNum(product.price_per_unit)}
           </span>
-          <span className="inline-flex items-center gap-1 text-muted">
-            {product.farmer_name || product.farmer?.name}
-            {(product.farmer?.is_verified ?? false) && <BadgeCheck className="h-3.5 w-3.5 text-leaf" />}
+          <span className="text-xs font-semibold text-muted dark:text-nightmuted">
+            /{unitLabel(product.unit, lang)}
           </span>
         </p>
-        <p className="my-3 min-h-[38px] text-[13px] leading-relaxed text-[#65736a]">{product.description || ""}</p>
-        <p className="text-[13px] text-[#536257]">
-          {t("available")}: <b>{fmtNum(product.quantity)} {unitLabel(product.unit, lang)}</b>
+        <p className="mt-1.5 flex items-center gap-1 text-xs text-muted dark:text-nightmuted">
+          <MapPin className="h-3 w-3 shrink-0" />
+          <span className="truncate">{districtName(product.district, lang)}</span>
         </p>
-        {user?.role === "buyer" && product.quantity > 0 && (
-          <div className="mt-4 flex gap-2">
-            <Button className="flex-1" size="sm" onClick={() => setOrderOpen(true)}>
-              <ShoppingCart className="h-4 w-4" /> {t("order")}
+        {(user === null || user?.role === "buyer") && product.quantity > 0 && (
+          <div className="mt-3 flex flex-col gap-2">
+            <Button className="h-11 w-full whitespace-nowrap" variant="outline" size="md" onClick={() => add(product, 1)}>
+              <ShoppingCart className="h-4 w-4" /> {t("gb_addToCart")}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setOfferOpen(true)}>
-              <Handshake className="h-4 w-4" /> {t("makeOffer")}
+            {user?.role === "buyer" && (
+              <Button className="w-full" variant="ghost" size="sm" onClick={() => setOfferOpen(true)}>
+                <Handshake className="h-4 w-4" /> {t("makeOffer")}
+              </Button>
+            )}
+          </div>
+        )}
+        {/* Sold out: the action area never goes blank — a disabled button
+            says so in the UI's language (audit v6 P1-6). */}
+        {(user === null || user?.role === "buyer") && product.quantity === 0 && (
+          <div className="mt-3">
+            <Button className="h-11 w-full whitespace-nowrap" variant="outline" size="md" disabled>
+              {t("stockOut")}
             </Button>
           </div>
         )}
       </div>
-      <OrderModal open={orderOpen} onClose={() => setOrderOpen(false)} product={product} />
       <OfferModal open={offerOpen} onClose={() => setOfferOpen(false)} product={product} />
     </article>
   );

@@ -5,11 +5,12 @@ import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
 import { apiErrorMessage, apiStatus } from "../utils/format";
 import { Modal } from "./ui/misc";
+import { displayName } from "../utils/crops";
 import { Button } from "./ui/core";
 import { Field, Input, Textarea } from "./ui/fields";
 
 export function OfferModal({ open, onClose, product }: { open: boolean; onClose: () => void; product: Product }) {
-  const { t, fmtNum } = useLang();
+  const { t, fmtNum, lang } = useLang();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [quantity, setQuantity] = useState(1);
@@ -26,14 +27,14 @@ export function OfferModal({ open, onClose, product }: { open: boolean; onClose:
     },
     onError: (e) => {
       if (apiStatus(e) === 404) toast(t("errorGeneric"), "error");
-      else toast(apiErrorMessage(e), "error");
+      else toast(apiErrorMessage(e, t), "error");
     },
   });
 
   const valid = quantity > 0 && quantity <= product.quantity && price > 0;
 
   return (
-    <Modal open={open} onClose={onClose} title={`${t("makeOffer")}: ${product.name}`}>
+    <Modal open={open} onClose={onClose} title={`${t("makeOffer")}: ${displayName(product.name, lang)}`}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -41,9 +42,9 @@ export function OfferModal({ open, onClose, product }: { open: boolean; onClose:
           if (valid) mutation.mutate();
         }}
       >
-        <p className="text-sm text-muted">
-          {t("farmerPrice")}: <b className="text-ink">৳{fmtNum(product.price_per_unit)}/{product.unit}</b> ·{" "}
-          {t("available")}: <b className="text-ink">{fmtNum(product.quantity)} {product.unit}</b>
+        <p className="text-sm text-muted dark:text-nightmuted">
+          {t("farmerPrice")}:{" "}<b className="text-ink dark:text-paper">৳{fmtNum(product.price_per_unit)}/{product.unit}</b> ·{" "}
+          {t("available")}:{" "}<b className="text-ink dark:text-paper">{fmtNum(product.quantity)} {product.unit}</b>
         </p>
         <Field label={t("orderQuantity")} required>
           <Input type="number" min={0.1} max={product.quantity} step={0.1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} required />

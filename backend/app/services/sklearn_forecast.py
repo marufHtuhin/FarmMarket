@@ -219,11 +219,11 @@ def forecast_sklearn(db: Session, hub: Hub | str, crop: str, horizon: int = 8) -
                     for d, v in zip(df["ds"], df["y"])],
         "forecast": forecast_rows,
         "signal": F.signal(last_level, fc), "validation": bt, "reliable": bool(bt.get("reliable")),
-        "warnings": (["Built on SYNTHETIC demo data - not a real market forecast."]
+        "warnings": (["Built on synthetic illustrative data - not a real market forecast."]
                      if info.synthetic_share > 0 else [])
                     + ([] if bt.get("reliable")
                        else ["Forecast did not beat naive baselines; do not rely on it."])
-                    + ["scikit-learn demo model: recursive RandomForest on lag + calendar "
+                    + ["scikit-learn model: recursive RandomForest on lag + calendar "
                        "features; decision support only, not a guarantee."],
         "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
     }

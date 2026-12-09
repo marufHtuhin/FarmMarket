@@ -100,13 +100,13 @@ production compose file.
 
 ```dotenv
 HUB_PROFILE=bangladesh          # or sub_saharan
-GEMINI_API_KEY=                 # Krishi Bondhu assistant (Google AI Studio, free)
-GEMINI_MODEL=gemini-3.8-flash
-GEMINI_TIMEOUT_S=20             # Gemini call timeout (seconds; min 5). Raise it
+OPENROUTER_API_KEY=                 # Krishi Bondhu assistant (Google AI Studio, free)
+OPENROUTER_MODEL=google/gemma-4-31b-it:free
+OPENROUTER_TIMEOUT_S=20         # OpenRouter call timeout (seconds; min 5). Raise it
                                 # only if the assistant falls back to template mode
                                 # with timeout errors — check the admin-only
                                 # GET /api/v1/assistant/status first; it shows
-                                # the last Gemini error and when it happened.
+                                # the last OpenRouter error and when it happened.
                                 # (Weather needs no key: Open-Meteo is keyless.
                                 # OPENWEATHER_API_KEY is legacy and ignored.)
 OSRM_BASE_URL=                  # self-hosted OSRM server for road routing
@@ -286,7 +286,7 @@ guide (Railway first, Render second). The short version:
   `SECRET_KEY`, `ENVIRONMENT=production`,
   `FRONTEND_ORIGINS=https://<your-paas-domain>`,
   `PUBLIC_BASE_URL=https://<your-paas-domain>`, plus the optional
-  `GEMINI_API_KEY`.
+  `OPENROUTER_API_KEY`.
 - **Uploads need a persistent disk.** Uploaded photos live in
   `/app/uploads` inside the container; without a persistent volume mounted
   there, a redeploy deletes them. Mount the platform's persistent disk at

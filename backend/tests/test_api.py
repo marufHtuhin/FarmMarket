@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from datetime import datetime, timedelta
 
-from conftest import register, fruit_image
+from conftest import approve_product, register, fruit_image
 from app.routers import forecast as forecast_router
 from app.services import twin as T, vision as V
 from app.services.datasources import prices, synthetic
@@ -31,7 +31,10 @@ def test_forecast_endpoints(client, db):
     prices.upsert_prices(db, synthetic.synthetic_rows([get_hub("dhaka")]))
     h = client.get("/api/v1/forecast/hubs").json()
     assert h["profile"] == "bangladesh"
-    assert [x["id"] for x in h["hubs"]] == ["dhaka", "chattogram", "rajshahi", "khulna", "sylhet"]
+    # v7.26: all eight divisions — Barishal, Rangpur and Mymensingh joined.
+    assert [x["id"] for x in h["hubs"]] == [
+        "dhaka", "chattogram", "khulna", "rajshahi",
+        "barishal", "sylhet", "rangpur", "mymensingh"]
     r = client.get("/api/v1/forecast/sklearn", params={"hub": "dhaka", "crop": "tomato", "horizon": 6})
     assert r.status_code == 200 and len(r.json()["forecast"]) == 6 and r.json()["series"]["synthetic_share"] == 1.0
     assert r.json()["model"] == "sklearn-random-forest"
@@ -74,6 +77,7 @@ def test_vision_grade_pricing_flow(client, trained_models):
     farmer = register(client, "f@x.t", "farmer")
     pid = client.post("/api/v1/products", headers=farmer, json={"name": "Tomato", "quantity": 100, "unit": "kg",
                       "price_per_unit": 30, "district": "Gazipur"}).json()["id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so the public list shows them
     img = ("a.png", fruit_image("ripe", np.random.default_rng(9)), "image/png")
     r = client.post("/api/v1/vision/assess", files={"image": img}, headers=farmer,
                     data={"crop": "tomato", "reference_price": "40", "product_id": str(pid)})
@@ -167,7 +171,8 @@ def test_buyer_of_linked_order_can_record_receipt(client):
     farmer = register(client, "f@x.t", "farmer"); buyer = register(client, "b@x.t", "buyer")
     pid = client.post("/api/v1/products", headers=farmer, json={"name": "Tomato", "quantity": 100, "unit": "kg",
                       "price_per_unit": 30, "district": "Gazipur"}).json()["id"]
-    oid = client.post("/api/v1/orders", headers=buyer, json={"product_id": pid, "quantity": 10}).json()["order_id"]
+    approve_product(pid)  # v7.31: API-created posts start pending; approve so the buyer can order it
+    oid = client.post("/api/v1/orders", headers=buyer, json={"product_id": pid, "quantity": 10, "delivery_address": "House 12, Road 5, Mirpur-2, Dhaka"}).json()["order_id"]
     code = client.post("/api/v1/twin/batches", headers=farmer, json={"crop": "tomato", "origin_district": "Gazipur",
                        "quantity_kg": 10, "order_id": oid}).json()["batch_code"]
     ok = client.post(f"/api/v1/twin/batches/{code}/events", headers=buyer, json={"event_type": "received", "data": {"note": "ok"}})

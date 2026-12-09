@@ -217,8 +217,8 @@ def test_reset_email_uses_postmark(monkeypatch, http_mock):
     _set_postmark(monkeypatch, SMTP_USER="user@example.com")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://app.example.com")
     _, client, _ = http_mock
-    assert mailer.send_password_reset_email("u@x.t", "tok123") is True
+    assert mailer.send_password_reset_otp_email("u@x.t", "123456") is True
     payload = client.post.call_args[1]["json"]
-    link = "https://app.example.com/reset-password?token=tok123"
-    assert link in payload["TextBody"]
+    assert "123456" in payload["TextBody"]
+    assert "reset-password?token=" not in payload["TextBody"]
     assert "reset" in payload["Subject"].lower()

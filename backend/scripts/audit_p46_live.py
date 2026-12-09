@@ -200,16 +200,23 @@ def main():
     check("P4", "logout: unknown token still 200 (no oracle)",
           r.status_code == 200, f"{r.status_code}")
 
-    # Forgot/reset password (dev returns the token)
+    # Forgot/reset password via OTP (dev returns the code)
     r = c.req("POST", "/api/v1/auth/forgot-password",
               json={"email": f"b2-{SUFFIX}@example.com"})
-    reset_token = r.json().get("reset_token") if r.status_code == 200 else None
-    check("P4", "forgot-password: registered email -> 200 + dev reset_token",
-          r.status_code == 200 and bool(reset_token), f"{r.status_code} {r.text[:120]}")
+    reset_code = r.json().get("reset_code") if r.status_code == 200 else None
+    check("P4", "forgot-password: registered email -> 200 + dev reset_code",
+          r.status_code == 200 and bool(reset_code), f"{r.status_code} {r.text[:120]}")
     r = c.req("POST", "/api/v1/auth/forgot-password",
               json={"email": f"nobody-{SUFFIX}@example.com"})
-    check("P4", "forgot-password: unknown email -> same 200, no token (no enumeration)",
-          r.status_code == 200 and "reset_token" not in r.json(), f"{r.status_code} {r.text[:120]}")
+    check("P4", "forgot-password: unknown email -> same 200, no code (no enumeration)",
+          r.status_code == 200 and "reset_code" not in r.json(), f"{r.status_code} {r.text[:120]}")
+    reset_token = None
+    if reset_code:
+        r = c.req("POST", "/api/v1/auth/verify-reset-otp",
+                  json={"email": f"b2-{SUFFIX}@example.com", "otp": reset_code})
+        reset_token = r.json().get("reset_token") if r.status_code == 200 else None
+        check("P4", "verify-reset-otp: correct code -> 200 + reset_token",
+              r.status_code == 200 and bool(reset_token), f"{r.status_code} {r.text[:120]}")
     r = c.req("POST", "/api/v1/auth/reset-password",
               json={"token": "bogus-token", "new_password": "NewPass123!"})
     check("P4", "reset-password: bad token -> 400", r.status_code == 400, f"{r.status_code}")

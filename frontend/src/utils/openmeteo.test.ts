@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { conditionForCode, fetchDirectWeather, transformOpenMeteo } from "./openmeteo";
+import { conditionForCode, fetchDirectWeather, transformOpenMeteo, wallTimeToUtcIso } from "./openmeteo";
 
 // Same 15-day fixture shape as backend/tests/test_weather.py (past 7 +
 // today + next 7), verified live for Dhaka on 2026-11-17.
+const _HOURLY_TIMES = Array.from({ length: 360 }, (_, i) => {
+  const d = 10 + Math.floor(i / 24);
+  const h = i % 24;
+  return `2026-11-${d}T${String(h).padStart(2, "0")}:00`;
+});
 const FORECAST_PAYLOAD = {
   timezone: "Asia/Dhaka",
   current: {
@@ -12,6 +17,15 @@ const FORECAST_PAYLOAD = {
     precipitation: 0.0,
     weather_code: 0,
     wind_speed_10m: 6.0,
+    wind_direction_10m: 185,
+    surface_pressure: 1012.9,
+    visibility: 7660,
+  },
+  hourly: {
+    time: _HOURLY_TIMES,
+    temperature_2m: Array.from({ length: 360 }, (_, i) => 20.0 + (i % 8)),
+    precipitation_probability: Array.from({ length: 360 }, (_, i) => (i % 9 === 0 ? 30 : 0)),
+    weather_code: Array.from({ length: 360 }, (_, i) => (i % 3 === 0 ? 1 : 0)),
   },
   daily: {
     time: [
@@ -30,6 +44,9 @@ const FORECAST_PAYLOAD = {
       0, 1, 41, 37, 31, 22, 24, 8],
     weather_code: [53, 51, 0, 0, 0, 3, 3,
       3, 3, 51, 81, 51, 3, 80, 45],
+    sunrise: Array.from({ length: 15 }, (_, d) => `2026-11-${10 + d}T06:05`),
+    sunset: Array.from({ length: 15 }, (_, d) => `2026-11-${10 + d}T17:20`),
+    uv_index_max: Array.from({ length: 15 }, (_, i) => 5.0 + (i % 3)),
   },
 };
 
@@ -65,11 +82,18 @@ describe("transformOpenMeteo", () => {
     expect(out.fetched_at).toBeTruthy();
     expect(out.notes).toEqual([]);
     expect(out.current).toEqual({
-      time: "2026-11-17T11:15",
+      // v7.24: hub-local wall time is emitted as UTC ISO — 11:15 in
+      // Asia/Dhaka is 05:15 UTC, so the frontend no longer renders the
+      // observation ~6h ahead (17:45 shown as 23:45).
+      time: "2026-11-17T05:15:00.000Z",
       temperature_c: 28.9,
       humidity_pct: 51,
       precipitation_mm: 0.0,
       wind_speed_kmh: 6.0,
+      // v7.28: detail-tab values.
+      wind_direction_deg: 185,
+      pressure_hpa: 1012.9,
+      visibility_m: 7660,
       weather_code: 0,
       condition: "clear",
     });
@@ -81,6 +105,10 @@ describe("transformOpenMeteo", () => {
       rain_mm: 1.1,
       weather_code: 53,
       condition: "drizzle",
+      // v7.28: sunrise/sunset as UTC ISO (06:05 / 17:20 Dhaka).
+      sunrise: "2026-11-10T00:05:00.000Z",
+      sunset: "2026-11-10T11:20:00.000Z",
+      uv_index_max: 5.0,
     });
     expect(out.past![6].date).toBe("2026-11-16");
     expect(out.forecast).toHaveLength(8);
@@ -93,7 +121,22 @@ describe("transformOpenMeteo", () => {
       rain_probability_pct: 37,
       weather_code: 81,
       condition: "rain",
+      sunrise: "2026-11-20T00:05:00.000Z",
+      sunset: "2026-11-20T11:20:00.000Z",
+      uv_index_max: 6.0,
     });
+    // v7.28: the next 24 hourly slots start at the current hub hour
+    // (11:00 on 2026-11-17) and run to 10:00 next day.
+    expect(out.hourly).toHaveLength(24);
+    expect(out.hourly![0]).toEqual({
+      time: "2026-11-17T05:00:00.000Z",
+      temperature_c: 23.0,
+      precipitation_probability_pct: 0,
+      weather_code: 0,
+      condition: "clear",
+    });
+    expect(out.hourly![23].time).toBe("2026-11-18T04:00:00.000Z");
+    expect(out.hourly![23].temperature_c).toBe(22.0);
   });
 
   it("derives today from the API current.time when not passed", () => {
@@ -134,6 +177,20 @@ describe("transformOpenMeteo", () => {
     expect(out.forecast![0].temp_min_c).toBeNull();
     expect(out.forecast![0].rain_mm).toBeNull();
     expect(out.forecast![0].rain_probability_pct).toBeNull();
+  });
+});
+
+describe("wallTimeToUtcIso (v7.24 — observation time ~6h ahead)", () => {
+  it("converts a Dhaka wall time to UTC ISO", () => {
+    expect(wallTimeToUtcIso("2026-12-06T17:45", "Asia/Dhaka")).toBe("2026-12-06T11:45:00.000Z");
+    expect(wallTimeToUtcIso("2026-11-17T11:15", "Asia/Dhaka")).toBe("2026-11-17T05:15:00.000Z");
+  });
+
+  it("passes unparseable values and empty input through untouched", () => {
+    expect(wallTimeToUtcIso("not-a-time", "Asia/Dhaka")).toBe("not-a-time");
+    expect(wallTimeToUtcIso(null, "Asia/Dhaka")).toBeNull();
+    expect(wallTimeToUtcIso(undefined, "Asia/Dhaka")).toBeNull();
+    expect(wallTimeToUtcIso("2026-11-17T11:15", "No/Such_Zone")).toBe("2026-11-17T11:15");
   });
 });
 

@@ -211,7 +211,7 @@ def forecast_pair(db: Session, hub: Hub, crop: str, horizon: int = 8, run_backte
                       "lower": round(float(r.lower), 2), "upper": round(float(r.upper), 2)}
                      for r in fc.itertuples()],
         "signal": signal(last_level, fc), "validation": bt, "reliable": bool(bt.get("reliable")),
-        "warnings": ([ "Built on SYNTHETIC demo data - not a real market forecast."] if info.synthetic_share > 0 else [])
+        "warnings": ([ "Built on synthetic illustrative data - not a real market forecast."] if info.synthetic_share > 0 else [])
                     + ([] if bt.get("reliable") else ["Forecast did not beat naive baselines; do not rely on it."]),
         "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
     }

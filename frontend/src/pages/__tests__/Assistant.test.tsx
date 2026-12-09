@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "../../test/test-utils";
-import { AssistantPage } from "../Assistant";
+import { AssistantPage, mergeAssistantMessages } from "../Assistant";
+import { AssistantFloat } from "../../components/assistant/AssistantFloat";
 
 vi.mock("../../services/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/api")>();
@@ -15,11 +16,13 @@ vi.mock("../../services/api", async (importOriginal) => {
       conversation: vi.fn(),
     },
     advisorApi: { advice: vi.fn(), languages: vi.fn() },
+    authApi: { login: vi.fn(), register: vi.fn(), logout: vi.fn(), me: vi.fn() },
     streamAssistantChat: vi.fn(),
   };
 });
 
-import { assistantApi } from "../../services/api";
+import { assistantApi, authApi, streamAssistantChat } from "../../services/api";
+import { useAuth } from "../../contexts/AuthContext";
 
 const CHAT_IMAGE_REPLY = "The leaf shows early blight. Remove affected leaves and spray a copper fungicide.";
 
@@ -365,5 +368,264 @@ describe("AssistantPage voice", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Read aloud" })).toBeInTheDocument();
     });
+  });
+});
+
+
+describe("AssistantPage account isolation + selected language (v7.33)", () => {
+  const FARMER = { id: 1, name: "Farmer One", email: "farmer@x.t", role: "farmer" as const };
+  const BUYER = { id: 2, name: "Buyer Two", email: "buyer@x.t", role: "buyer" as const };
+
+  function SwitchToBuyer() {
+    const { login } = useAuth();
+    return (
+      <button type="button" onClick={() => void login(BUYER.email, "pw")}>
+        switch-account
+      </button>
+    );
+  }
+
+  it("farmer -> buyer switch clears list/messages immediately, buyer sees only own chat", async () => {
+    localStorage.setItem("fm_user", JSON.stringify(FARMER));
+    localStorage.setItem("fm_assistant_conv_1", "11");
+    localStorage.setItem("fm_assistant_conv_2", "22");
+    vi.mocked(assistantApi.conversations).mockImplementation(async () => {
+      const raw = localStorage.getItem("fm_user");
+      const id = raw ? (JSON.parse(raw) as { id: number }).id : null;
+      return (id === 1
+        ? [{ id: 11, title: "Farmer secret chat" }]
+        : [{ id: 22, title: "Buyer own chat" }]) as never;
+    });
+    vi.mocked(assistantApi.conversation).mockImplementation(async (id: string) =>
+      id === "11"
+        ? { id: "11", messages: [{ role: "user", content: "farmer private question" }] }
+        : { id: "22", messages: [{ role: "user", content: "buyer own question" }] }
+    );
+    vi.mocked(authApi.login).mockResolvedValue({
+      access_token: "buyer-access",
+      refresh_token: "buyer-refresh",
+      token_type: "bearer",
+      user: BUYER,
+    } as never);
+
+    const { queryClient } = renderWithProviders(
+      <>
+        <AssistantPage />
+        <SwitchToBuyer />
+      </>,
+      { route: "/assistant" }
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Farmer secret chat")).toBeInTheDocument();
+      expect(screen.getByText("farmer private question")).toBeInTheDocument();
+    });
+    // Query cache is account-scoped.
+    expect(queryClient.getQueryData(["assistant-conversations", 1])).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "switch-account" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Farmer secret chat")).not.toBeInTheDocument();
+      expect(screen.queryByText("farmer private question")).not.toBeInTheDocument();
+      expect(screen.getByText("Buyer own chat")).toBeInTheDocument();
+    });
+    // v7.34: login starts a fresh active chat; own history is in the
+    // list and opens only when clicked.
+    expect(screen.queryByText("buyer own question")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Buyer own chat"));
+    await waitFor(() => {
+      expect(screen.getByText("buyer own question")).toBeInTheDocument();
+    });
+    expect(queryClient.getQueryData(["assistant-conversations", 2])).toBeTruthy();
+  });
+
+  it("sends the selected chat language unchanged (বাংলা + hi)", async () => {
+    vi.mocked(streamAssistantChat).mockImplementation(async (_data, onToken) => {
+      onToken("হ্যালো।");
+      return { conversation_id: "5", sources: [], mode: "openrouter" } as never;
+    });
+    renderWithProviders(<AssistantPage />, { route: "/assistant" });
+    fireEvent.change(screen.getByLabelText("Change language"), { target: { value: "bn" } });
+    fireEvent.change(screen.getByLabelText("Type your question…"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => {
+      expect(streamAssistantChat).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(streamAssistantChat).mock.calls[0][0];
+    expect(payload.language).toBe("bn");
+    expect(payload.message).toBe("hi");
+    await waitFor(() => {
+      expect(screen.getByText("হ্যালো।")).toBeInTheDocument();
+    });
+  });
+});
+
+
+describe("AssistantPage v7.34 scroll, language-switch retention, logout clear", () => {
+  it("merge never shrinks a longer local thread on stale refetch", () => {
+    const local = [
+      { role: "user" as const, content: "বাংলা প্রশ্ন" },
+      { role: "assistant" as const, content: "বাংলা উত্তর" },
+      { role: "user" as const, content: "English question" },
+      { role: "assistant" as const, content: "English answer" },
+    ];
+    expect(mergeAssistantMessages(local, local.slice(0, 2))).toHaveLength(4);
+    expect(mergeAssistantMessages(local.slice(0, 2), local)).toHaveLength(4);
+  });
+
+  async function mixedLanguageThread(first: "bn" | "en") {
+    const bnQ = "টমেটোর দাম কত?";
+    const bnA = "টমেটোর দাম জানানো হলো।";
+    const enQ = "What is the tomato price?";
+    const enA = "The tomato price is shown.";
+    const firstPair = first === "bn"
+      ? [{ role: "user", content: bnQ }, { role: "assistant", content: bnA }]
+      : [{ role: "user", content: enQ }, { role: "assistant", content: enA }];
+    vi.mocked(assistantApi.conversations).mockResolvedValue([{ id: 5, title: "mixed thread" }] as never);
+    // Every refetch returns only the first exchange (stale snapshot).
+    vi.mocked(assistantApi.conversation).mockResolvedValue({ id: "5", messages: firstPair } as never);
+    vi.mocked(streamAssistantChat).mockImplementation(async (data, onToken) => {
+      onToken(data.language === "bn" ? bnA : enA);
+      return { conversation_id: "5", sources: [], mode: "openrouter" } as never;
+    });
+    const rendered = renderWithProviders(<AssistantPage />, { route: "/assistant" });
+    const select = screen.getByLabelText("Change language");
+    fireEvent.change(select, { target: { value: first } });
+    fireEvent.change(screen.getByLabelText("Type your question…"), {
+      target: { value: first === "bn" ? bnQ : enQ },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByText(first === "bn" ? bnA : enA)).toBeInTheDocument());
+
+    // Switch selector only: prior Q/A must stay, same conversation.
+    fireEvent.change(select, { target: { value: first === "bn" ? "en" : "bn" } });
+    expect(screen.getByText(first === "bn" ? bnQ : enQ)).toBeInTheDocument();
+    expect(screen.getByText(first === "bn" ? bnA : enA)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Type your question…"), {
+      target: { value: first === "bn" ? enQ : bnQ },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(streamAssistantChat).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText(first === "bn" ? enA : bnA)).toBeInTheDocument());
+
+    // Stale refetch of the same conversation must not erase either pair.
+    await act(async () => {
+      await rendered.queryClient.invalidateQueries({ queryKey: ["assistant-conversation"] });
+    });
+    for (const text of [bnQ, bnA, enQ, enA]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    return rendered;
+  }
+
+  it("Bangla -> switch English -> English keeps all 4 messages", async () => {
+    await mixedLanguageThread("bn");
+  });
+
+  it("English -> switch Bangla -> Bangla keeps all 4 messages", async () => {
+    await mixedLanguageThread("en");
+  });
+
+  it("streaming tokens scroll only the container and preserve older-message position", async () => {
+    let emit: ((tok: string) => void) | null = null;
+    let finish: (() => void) | null = null;
+    vi.mocked(streamAssistantChat).mockImplementation((_data, onToken) => {
+      emit = onToken;
+      return new Promise((resolve) => {
+        finish = () => resolve({ conversation_id: "9", sources: [], mode: "openrouter" } as never);
+      });
+    });
+    renderWithProviders(<AssistantPage />, { route: "/assistant" });
+    const box = screen.getByTestId("assistant-scroll");
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 300 });
+    fireEvent.change(screen.getByLabelText("Type your question…"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(emit).not.toBeNull());
+    // User scrolls up to read older messages while tokens stream.
+    box.scrollTop = 10;
+    fireEvent.scroll(box);
+    act(() => emit?.("partial reply"));
+    await waitFor(() => expect(screen.getByText("partial reply")).toBeInTheDocument());
+    expect(box.scrollTop).toBe(10);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    act(() => finish?.());
+  });
+
+  it("logout hard-clears chat; same-account relogin starts fresh active chat", async () => {
+    const FARMER = { id: 1, name: "Farmer One", email: "farmer@x.t", role: "farmer" as const };
+    localStorage.setItem("fm_user", JSON.stringify(FARMER));
+    localStorage.setItem("fm_assistant_conv_1", "11");
+    vi.mocked(assistantApi.conversations).mockResolvedValue([{ id: 11, title: "old thread" }] as never);
+    vi.mocked(assistantApi.conversation).mockResolvedValue({
+      id: "11",
+      messages: [{ role: "user", content: "pre-logout marker" }],
+    } as never);
+    vi.mocked(authApi.logout).mockResolvedValue(undefined as never);
+    vi.mocked(authApi.login).mockResolvedValue({
+      access_token: "a", refresh_token: "r", token_type: "bearer", user: FARMER,
+    } as never);
+    function AuthButtons() {
+      const { login, logout } = useAuth();
+      return (
+        <>
+          <button type="button" onClick={() => void logout()}>do-logout</button>
+          <button type="button" onClick={() => void login(FARMER.email, "pw")}>do-login</button>
+        </>
+      );
+    }
+    renderWithProviders(<><AssistantPage /><AuthButtons /></>, { route: "/assistant" });
+    await waitFor(() => expect(screen.getByText("pre-logout marker")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "do-logout" }));
+    await waitFor(() => {
+      expect(screen.queryByText("pre-logout marker")).not.toBeInTheDocument();
+      expect(screen.queryByText("old thread")).not.toBeInTheDocument();
+    });
+    expect(localStorage.getItem("fm_assistant_conv_1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "do-login" }));
+    await waitFor(() => expect(screen.getByText("old thread")).toBeInTheDocument());
+    // History list remains for manual reopen, active chat is fresh.
+    expect(screen.queryByText("pre-logout marker")).not.toBeInTheDocument();
+    expect(localStorage.getItem("fm_assistant_conv_1")).toBeNull();
+  });
+
+  it("float disappears on logout and next account opens clean", async () => {
+    const FARMER = { id: 1, name: "Farmer One", email: "farmer@x.t", role: "farmer" as const };
+    const BUYER = { id: 2, name: "Buyer Two", email: "buyer@x.t", role: "buyer" as const };
+    localStorage.setItem("fm_user", JSON.stringify(FARMER));
+    localStorage.setItem("fm_assistant_conv_1", "11");
+    vi.mocked(assistantApi.conversations).mockResolvedValue([]);
+    vi.mocked(assistantApi.conversation).mockResolvedValue({
+      id: "11", messages: [{ role: "user", content: "float marker" }],
+    } as never);
+    vi.mocked(authApi.logout).mockResolvedValue(undefined as never);
+    vi.mocked(authApi.login).mockResolvedValue({
+      access_token: "a", refresh_token: "r", token_type: "bearer", user: BUYER,
+    } as never);
+    function AuthButtons() {
+      const { login, logout } = useAuth();
+      return (
+        <>
+          <button type="button" onClick={() => void logout()}>float-logout</button>
+          <button type="button" onClick={() => void login(BUYER.email, "pw")}>float-login</button>
+        </>
+      );
+    }
+    renderWithProviders(<><AssistantFloat /><AuthButtons /></>, { route: "/" });
+    fireEvent.click(screen.getByRole("button", { name: "Ask KrishiBondhu" }));
+    await waitFor(() => expect(screen.getByText("float marker")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "float-logout" }));
+    await waitFor(() => {
+      expect(screen.queryByText("float marker")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Ask KrishiBondhu" })).not.toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "float-login" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask KrishiBondhu" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Ask KrishiBondhu" }));
+    await waitFor(() => expect(screen.queryByText("float marker")).not.toBeInTheDocument());
   });
 });

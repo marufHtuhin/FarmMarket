@@ -8,7 +8,7 @@ deploying.
 
 | Integration | Key / setting | Without it |
 |---|---|---|
-| Krishi Bondhu assistant (Gemini) | `GEMINI_API_KEY` (Google AI Studio) | Template fallback with RAG sources; replies say so |
+| Krishi Bondhu assistant (OpenRouter) | `OPENROUTER_API_KEY` (openrouter.ai, free models) | Template fallback with RAG sources; replies say so |
 | Legacy advisor LLM | `ANTHROPIC_API_KEY` | Template advice (en/bn/sw) |
 | Road routing | `OSRM_BASE_URL` (self-hosted OSRM server) | Haversine straight-line estimates, labelled `haversine_estimate` |
 
@@ -16,16 +16,15 @@ Weather needs **no** key: the forecast context endpoint, logistics rain
 derating and advisor weather all use keyless Open-Meteo (the old
 `OPENWEATHER_API_KEY` is ignored if present in `.env` — delete the line).
 
-Live Gemini and live OSRM were **not** tested in this VM (no key / no
+Live OpenRouter and live OSRM were **not** tested in this VM (no key / no
 OSRM server). The fallback paths are tested; the live paths are
 code-reviewed only. Open-Meteo was verified live from this VM for Dhaka
 and Sylhet on 2026-11-17.
 
-Gemini uses plain HTTPS REST (`httpx`) against the Generative Language API —
-the gRPC SDK was removed 2026-11-16 after it hung indefinitely from a real
-user's network. The call timeout is `GEMINI_TIMEOUT_S` (default 20 s, min
-5 s); if the primary model fails for any reason (timeout included) the
-call retries ONCE with `gemini-3.5-flash-lite` inside the same overall bound
+OpenRouter uses plain HTTPS REST (`httpx`) against the chat completions API
+(OpenAI-compatible). The call timeout is `OPENROUTER_TIMEOUT_S` (default 20 s,
+min 5 s); if the primary model fails for any reason (timeout included) the
+call retries ONCE with `google/gemma-4-26b-a4b-it:free` inside the same overall bound
 before falling back to the labelled template reply, and the failure is
 recorded (including which models were tried). Admins can see why
 template mode is active at `GET /api/v1/assistant/status` (admin-only:
@@ -45,13 +44,13 @@ where the app's call stalls. The decisive test is a curl of the same
 generateContent URL from that machine with the JSON passed via a file
 (see `GEMINI_KEY_SETUP.md` §5 — never inline `-d "{...}"`, PowerShell
 strips the quotes); the deployed version runs on a different network
-where Gemini should work.
+where OpenRouter should work.
 Replies stream token-by-token (SSE) with a non-stream fallback; streaming
 fixes slow *total* time (each chunk is a separate read), but time-to-first-
 token is still bounded by the read timeout — if the first token itself
 takes >20 s, the stream falls back to template (labelled). Note: `.env` is
-loaded once at process start, so a changed `GEMINI_API_KEY` or
-`GEMINI_MODEL` does nothing until the backend restarts.
+loaded once at process start, so a changed `OPENROUTER_API_KEY` or
+`OPENROUTER_MODEL` does nothing until the backend restarts.
 
 Weather has **one face now**: everything uses Open-Meteo (free, no key).
 The **Weather page** shows past 7 days + current + next 7 days per hub
@@ -120,7 +119,7 @@ The `/forecast/sklearn` response contains no weather field.
   config-verified only (YAML parses; build stages and proxy config
   reviewed). No image has been built or run here, and Caddy's automatic
   TLS has never been exercised. Verify on the deployment machine first.
-- **Live Gemini / OpenWeather / OSRM**: see above.
+- **Live OpenRouter / OpenWeather / OSRM**: see above.
 - **Trained vision model**: none exists; accuracy is not claimed anywhere.
 - **Playwright in this VM**: see TEST_REPORT.md for the run result.
 

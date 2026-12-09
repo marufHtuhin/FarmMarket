@@ -164,21 +164,30 @@ def test_reset_expired_token_400(client, db):
     assert r.status_code == 400
 
 
-def test_forgot_password_invalidates_earlier_token(client):
+def _reset_token_via_otp(client, email):
+    """Full OTP flow in dev (no mailer): forgot -> code -> verify -> token."""
+    code = client.post("/api/v1/auth/forgot-password",
+                       json={"email": email}).json()["reset_code"]
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": email, "otp": code})
+    assert r.status_code == 200, r.text
+    return r.json()["reset_token"]
+
+
+def test_forgot_password_invalidates_earlier_code(client):
     register(client, "f@x.t", "farmer")
     first = client.post("/api/v1/auth/forgot-password",
-                        json={"email": "f@x.t"}).json()["reset_token"]
+                        json={"email": "f@x.t"}).json()["reset_code"]
     client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
-    r = client.post("/api/v1/auth/reset-password",
-                    json={"token": first, "new_password": "NewPass1!"})
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": "f@x.t", "otp": first})
     assert r.status_code == 400
 
 
 def test_reset_password_revokes_refresh_tokens(client):
     register(client, "f@x.t", "farmer")
     refresh = _login(client, "f@x.t").json()["refresh_token"]
-    token = client.post("/api/v1/auth/forgot-password",
-                        json={"email": "f@x.t"}).json()["reset_token"]
+    token = _reset_token_via_otp(client, "f@x.t")
     assert client.post("/api/v1/auth/reset-password",
                        json={"token": token,
                              "new_password": "NewPass1!"}).status_code == 200
@@ -191,8 +200,84 @@ def test_reset_password_revokes_refresh_tokens(client):
 
 def test_reset_password_short_new_password_422(client):
     register(client, "f@x.t", "farmer")
-    token = client.post("/api/v1/auth/forgot-password",
-                        json={"email": "f@x.t"}).json()["reset_token"]
+    token = _reset_token_via_otp(client, "f@x.t")
     r = client.post("/api/v1/auth/reset-password",
                     json={"token": token, "new_password": "short"})
     assert r.status_code == 422
+
+
+# ---------------- reset-code (OTP) edge cases ----------------
+def test_verify_reset_otp_wrong_code_400_and_counts_attempts(client, db):
+    register(client, "f@x.t", "farmer")
+    code = client.post("/api/v1/auth/forgot-password",
+                       json={"email": "f@x.t"}).json()["reset_code"]
+    wrong = "000000" if code != "000000" else "111111"
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": "f@x.t", "otp": wrong})
+    assert r.status_code == 400
+    user = db.query(models.User).filter_by(email="f@x.t").first()
+    rec = db.query(models.PasswordResetOTP).filter_by(user_id=user.id).first()
+    assert rec.attempts == 1 and rec.used is False
+    # The right code still works after one wrong attempt.
+    assert client.post("/api/v1/auth/verify-reset-otp",
+                       json={"email": "f@x.t", "otp": code}).status_code == 200
+
+
+def test_verify_reset_otp_five_wrong_attempts_lock_the_code(client, db):
+    register(client, "f@x.t", "farmer")
+    code = client.post("/api/v1/auth/forgot-password",
+                       json={"email": "f@x.t"}).json()["reset_code"]
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        assert client.post("/api/v1/auth/verify-reset-otp",
+                           json={"email": "f@x.t", "otp": wrong}).status_code == 400
+    user = db.query(models.User).filter_by(email="f@x.t").first()
+    rec = db.query(models.PasswordResetOTP).filter_by(user_id=user.id).first()
+    assert rec.attempts == 5 and rec.used is True
+    # Locked: even the right code no longer verifies.
+    assert client.post("/api/v1/auth/verify-reset-otp",
+                       json={"email": "f@x.t", "otp": code}).status_code == 400
+
+
+def test_verify_reset_otp_expired_code_400(client, db):
+    register(client, "f@x.t", "farmer")
+    user = db.query(models.User).filter_by(email="f@x.t").first()
+    code = "123456"
+    from app.security import hash_token
+    db.add(models.PasswordResetOTP(
+        user_id=user.id, code_hash=hash_token(code),
+        expires_at=datetime.utcnow() - timedelta(minutes=1)))
+    db.commit()
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": "f@x.t", "otp": code})
+    assert r.status_code == 400
+
+
+def test_verify_reset_otp_unknown_email_no_enumeration(client):
+    r = client.post("/api/v1/auth/verify-reset-otp",
+                    json={"email": "ghost@x.t", "otp": "123456"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Invalid or expired reset code"
+
+
+def test_verify_reset_otp_malformed_code_422(client):
+    register(client, "f@x.t", "farmer")
+    client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
+    assert client.post("/api/v1/auth/verify-reset-otp",
+                       json={"email": "f@x.t", "otp": "12345"}).status_code == 422
+    assert client.post("/api/v1/auth/verify-reset-otp",
+                       json={"email": "f@x.t", "otp": "abcdef"}).status_code == 422
+
+
+def test_verify_reset_otp_token_expires_in_10_minutes(client, db):
+    """The token issued by a verified code is single-use AND short-lived:
+    backdating it past 10 minutes makes reset-password reject it."""
+    register(client, "f@x.t", "farmer")
+    token = _reset_token_via_otp(client, "f@x.t")
+    rec = db.query(models.PasswordResetToken).filter_by(
+        token_hash=hash_token(token)).first()
+    rec.expires_at = datetime.utcnow() - timedelta(minutes=1)
+    db.commit()
+    assert client.post("/api/v1/auth/reset-password",
+                       json={"token": token,
+                             "new_password": "NewPass1!"}).status_code == 400

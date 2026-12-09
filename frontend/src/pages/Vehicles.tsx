@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Car, PlusCircle, Snowflake, Trash2 } from "lucide-react";
 import { vehiclesApi, type Vehicle, type VehicleIn } from "../services/api";
 import { useLang } from "../i18n/LanguageContext";
+import { unitLabel } from "../utils/format";
 import { useToast } from "../contexts/ToastContext";
 import { apiErrorMessage } from "../utils/format";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui/core";
@@ -22,7 +23,7 @@ function VehicleForm({ onClose }: { onClose: () => void }) {
       qc.invalidateQueries({ queryKey: ["vehicles"] });
       onClose();
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const valid = form.vehicle_type.trim() && form.capacity_kg > 0;
@@ -67,11 +68,28 @@ function VehicleForm({ onClose }: { onClose: () => void }) {
 }
 
 export function VehiclesPage() {
-  const { t, fmtNum } = useLang();
+  const { t, fmtNum, lang } = useLang();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
   const [deleting, setDeleting] = useState<Vehicle | null>(null);
+
+  // D10 (SQA, 4 Dec): the type is free text in the DB, so the seeded
+  // "Refrigerated truck" rendered in English inside a Bengali UI.
+  // Known English values map to Bangla; anything unknown shows the
+  // stored text as-is (never guessed).
+  const vehicleTypeLabel = (v: Vehicle): string => {
+    const raw = (v.vehicle_type || v.type || "").trim();
+    const map: Record<string, string> = {
+      "refrigerated truck": t("vehicleTypeRefrigeratedTruck"),
+      truck: t("vehicleTypeTruck"),
+      pickup: t("vehicleTypePickup"),
+      van: t("vehicleTypeVan"),
+      "covered van": t("vehicleTypeCoveredVan"),
+      "mini truck": t("vehicleTypeMiniTruck"),
+    };
+    return map[raw.toLowerCase()] || raw || `Vehicle #${v.id}`;
+  };
 
   const q = useQuery({ queryKey: ["vehicles"], queryFn: vehiclesApi.list, retry: false });
 
@@ -82,7 +100,7 @@ export function VehiclesPage() {
       qc.invalidateQueries({ queryKey: ["vehicles"] });
       setDeleting(null);
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   return (
@@ -97,7 +115,7 @@ export function VehiclesPage() {
         }
       />
       {q.isLoading && <Spinner label={t("loading")} />}
-      {q.isError && <ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} />}
+      {q.isError && <ErrorState message={apiErrorMessage(q.error, t)} onRetry={() => q.refetch()} />}
       {q.isSuccess && q.data.length === 0 && (
         <EmptyState
           icon={<Car className="h-10 w-10 text-leaf" />}
@@ -117,18 +135,23 @@ export function VehiclesPage() {
                   type="button"
                   aria-label={t("delete")}
                   onClick={() => setDeleting(v)}
-                  className="rounded-full p-2 text-muted hover:bg-cream hover:text-red-700"
+                  className="rounded-full p-2 text-muted hover:bg-cream hover:text-red-700 dark:text-nightmuted dark:hover:bg-white/10 dark:hover:text-red-300"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-              <h3 className="mt-3 font-display text-lg font-extrabold text-forest">
-                {v.vehicle_type || v.type || `Vehicle #${v.id}`}
+              <h3 className="mt-3 font-display text-lg font-extrabold text-forest dark:text-paper">
+                {vehicleTypeLabel(v)}
               </h3>
-              <p className="mt-1 text-sm text-muted">
-                {t("capacityKg")}: <b className="text-ink">{fmtNum(v.capacity_kg, 0)} kg</b>
+              <p className="mt-1 text-sm text-muted dark:text-nightmuted">
+                {/* N6 (SQA, 4 Dec): the unit was a hardcoded Latin "kg" —
+                    use the Bangla unit label in the Bangla UI. */}
+                {/* ND-8 (SQA, 4 Dec): the label already carries the unit
+                    ("ধারণক্ষমতা (কেজি)"), so the trailing unit doubled it
+                    to "২,০০০কেজি". Show the unit once. */}
+                {t("capacityKg")}:{" "}<b className="text-ink dark:text-paper">{fmtNum(v.capacity_kg, 0)}</b>
               </p>
-              {v.plate_number && <p className="text-sm text-muted">{v.plate_number}</p>}
+              {v.plate_number && <p className="text-sm text-muted dark:text-nightmuted">{v.plate_number}</p>}
               {v.refrigerated && (
                 <p className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#e3eefc] px-2.5 py-1 text-[11px] font-extrabold text-[#1d4ed8]">
                   <Snowflake className="h-3.5 w-3.5" /> {t("refrigerated")}
@@ -142,7 +165,7 @@ export function VehiclesPage() {
         <VehicleForm onClose={() => setFormOpen(false)} />
       </Modal>
       <Modal open={!!deleting} onClose={() => setDeleting(null)} title={t("delete")}>
-        <p className="text-sm text-muted">{t("deleteVehicleConfirm")}</p>
+        <p className="text-sm text-muted dark:text-nightmuted">{t("deleteVehicleConfirm")}</p>
         <p className="mt-2 font-bold">{deleting?.vehicle_type || deleting?.type || `#${deleting?.id}`}</p>
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setDeleting(null)}>

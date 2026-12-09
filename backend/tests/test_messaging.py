@@ -85,8 +85,11 @@ def test_create_conversation_with_offer_link(client, db):
     assert r.json()["offer_id"] == oid
     # Same pair + same listing + same offer finds the same thread again.
     assert _create(client, farmer, other_user_id=bid, listing_id=pid, offer_id=oid).json()["id"] == r.json()["id"]
-    # Same offer without the listing is a different thread (different tuple).
-    assert _create(client, farmer, other_user_id=bid, offer_id=oid).json()["id"] != r.json()["id"]
+    # v7.25: same offer WITHOUT the listing is the SAME thread — the
+    # offer resolves to the same product, and one thread per
+    # (farmer, buyer, product) is the identity. The old tuple key
+    # created a second "Tomato" thread the inbox could not tell apart.
+    assert _create(client, farmer, other_user_id=bid, offer_id=oid).json()["id"] == r.json()["id"]
 
 
 def test_create_validation_errors(client, db):
@@ -125,9 +128,11 @@ def test_message_exchange_unread_counts_and_notification(client, db):
     assert client.get("/api/v1/conversations/unread-count", headers=farmer).json() == {"unread": 1}
     assert client.get("/api/v1/conversations/unread-count", headers=buyer).json() == {"unread": 0}
 
-    # A Notification was created for the recipient.
+    # A Notification was created for the recipient — D10 (SQA, 4 Dec):
+    # the template is Bangla, while the user-written message body is
+    # kept verbatim (never translated).
     notes = db.query(models.Notification).filter_by(user_id=fid).all()
-    assert len(notes) == 1 and notes[0].title == "New message"
+    assert len(notes) == 1 and notes[0].title == "নতুন মেসেজ"
     assert "tomato" in notes[0].message
 
     # Farmer reads the thread: messages visible, mark-read clears the count.
@@ -189,9 +194,40 @@ def test_inbox_sorted_by_recent_activity(client, db):
     buyer2 = register(client, "b2@x.t", "buyer")
     c1 = _create(client, buyer, other_user_id=fid).json()["id"]
     c2 = _create(client, buyer2, other_user_id=fid).json()["id"]
-    # Newest thread first before any messages; a message bumps its thread.
+    # v7.21 (SQA, 5 Dec — empty threads invisible in the list): v7.19 hid
+    # threads with no messages, so a thread opened from a product page
+    # vanished from the inbox until the first message was sent. The list
+    # now shows every conversation, empty ones included (last_message
+    # None, rendered with an explicit "no messages yet" line).
     mine = client.get("/api/v1/conversations", headers=farmer).json()
     assert [c["id"] for c in mine] == [c2, c1]
+    assert all(c["last_message"] is None for c in mine)
+    # A message makes the thread appear with a preview; newest first.
+    client.post(f"/api/v1/conversations/{c1}/messages", headers=buyer, json={"body": "one"})
+    mine = client.get("/api/v1/conversations", headers=farmer).json()
+    assert [c["id"] for c in mine] == [c1, c2]
+    client.post(f"/api/v1/conversations/{c2}/messages", headers=buyer2, json={"body": "two"})
+    mine = client.get("/api/v1/conversations", headers=farmer).json()
+    assert [c["id"] for c in mine] == [c2, c1]
+    # A message bumps its thread to the top.
     client.post(f"/api/v1/conversations/{c1}/messages", headers=buyer, json={"body": "bump"})
     mine = client.get("/api/v1/conversations", headers=farmer).json()
     assert [c["id"] for c in mine] == [c1, c2]
+
+
+def test_empty_thread_still_opens_for_first_message(client, db):
+    # v7.21 (SQA, 5 Dec): empty threads are LISTED now (v7.19 hid them,
+    # so a thread opened from a product page vanished from the inbox
+    # until the first message was sent) — and the empty thread itself
+    # still opens and accepts the first message, which updates the
+    # preview.
+    farmer, buyer, fid, bid = _pair(client, db)
+    cid = _create(client, buyer, other_user_id=fid).json()["id"]
+    assert client.get(f"/api/v1/conversations/{cid}/messages", headers=buyer).json() == []
+    mine = client.get("/api/v1/conversations", headers=buyer).json()
+    assert [c["id"] for c in mine] == [cid]
+    assert mine[0]["last_message"] is None
+    assert client.post(f"/api/v1/conversations/{cid}/messages", headers=buyer,
+                       json={"body": "first"}).status_code == 200
+    mine = client.get("/api/v1/conversations", headers=buyer).json()
+    assert len(mine) == 1 and mine[0]["last_message"]["body"] == "first"

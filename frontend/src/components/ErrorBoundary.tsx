@@ -25,12 +25,12 @@ function ErrorFallback({ error, onRetry }: { error: Error | null; onRetry: () =>
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-6 py-10 text-center">
       <AlertTriangle className="h-10 w-10 text-marigold" />
-      <h1 className="font-display text-2xl font-extrabold text-forest">{t("errorTitle")}</h1>
-      <p className="max-w-md text-sm leading-relaxed text-muted">{t("errorGeneric")}</p>
+      <h1 className="font-display text-2xl font-extrabold text-forest dark:text-paper">{t("errorTitle")}</h1>
+      <p className="max-w-md text-sm leading-relaxed text-muted dark:text-nightmuted">{t("errorGeneric")}</p>
       {import.meta.env.DEV && error && (
-        <details className="max-w-md text-left text-xs text-muted">
-          <summary className="cursor-pointer font-bold">Error details (dev only)</summary>
-          <pre className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white/70 p-3">{error.message}</pre>
+        <details className="max-w-md text-left text-xs text-muted dark:text-nightmuted">
+          <summary className="cursor-pointer font-bold">ত্রুটির বিবরণ (শুধু ডেভেলপমেন্টের জন্য)</summary>
+          <pre className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white/70 p-3 dark:bg-white/10 dark:text-paper">{error.message}</pre>
         </details>
       )}
       <Button onClick={onRetry} className="mt-2">

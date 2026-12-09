@@ -39,7 +39,7 @@ def stub_mailer(monkeypatch):
     fake.is_configured = lambda: True
     fake.public_base_url = lambda request=None: "http://testserver"
     fake.send_email = lambda to, subject, text_body, html_body=None: True
-    fake.send_password_reset_email = lambda to, token, request=None: True
+    fake.send_password_reset_otp_email = lambda to, otp: True
 
     def _send_verification(to, token, request=None):
         fake.sent.append((to, token))
@@ -289,10 +289,15 @@ def test_migration_applies_on_fresh_db(tmp_path):
     tables = {row[0] for row in
               con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "email_verification_tokens" in tables
+    assert "password_reset_otps" in tables
+    assert "delivery_partners" in tables
     cols = {row[1] for row in con.execute("PRAGMA table_info(users)")}
     assert "email_verified" in cols
+    order_cols = {row[1] for row in con.execute("PRAGMA table_info(orders)")}
+    assert {"delivery_partner_id", "tracking_id", "delivery_fee", "payment_method",
+            "phone", "delivery_zone", "checkout_id"} <= order_cols
     assert con.execute(
-        "SELECT version_num FROM alembic_version").fetchone()[0] == "f07c52b75221"
+        "SELECT version_num FROM alembic_version").fetchone()[0] == "b9d2f4a1c8e6"
     con.close()
 
 

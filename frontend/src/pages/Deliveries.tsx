@@ -4,10 +4,12 @@ import { PackageCheck } from "lucide-react";
 import { deliveriesApi } from "../services/api";
 import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
-import { apiErrorMessage } from "../utils/format";
+import { apiErrorMessage, unitLabel } from "../utils/format";
+import { districtName } from "../utils/crops";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui/core";
 import { Modal, StatusBadge } from "../components/ui/misc";
 import { Field, Textarea } from "../components/ui/fields";
+import { MessageButton } from "../components/MessageButton";
 
 // Allowed transitions mirror the backend (deliveries.ALLOWED_TRANSITIONS):
 // assigned -> picked_up; picked_up -> in_transit | delivered; in_transit -> delivered.
@@ -21,7 +23,7 @@ const NEXT_STATUS: Record<string, { status: string; labelKey: string }[]> = {
 };
 
 export function DeliveriesPage() {
-  const { t, fmtNum } = useLang();
+  const { t, fmtNum, lang } = useLang();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [proofFor, setProofFor] = useState<{ orderId: number; status: string } | null>(null);
@@ -38,14 +40,14 @@ export function DeliveriesPage() {
       setProofFor(null);
       setProofNote("");
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   return (
     <div>
       <PageHeader title={t("deliveriesTitle")} sub={t("deliveriesSub")} />
       {q.isLoading && <Spinner label={t("loading")} />}
-      {q.isError && <ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} />}
+      {q.isError && <ErrorState message={apiErrorMessage(q.error, t)} onRetry={() => q.refetch()} />}
       {q.isSuccess && q.data.length === 0 && (
         <EmptyState icon={<PackageCheck className="h-10 w-10 text-leaf" />} title={t("noDeliveries")} />
       )}
@@ -57,22 +59,26 @@ export function DeliveriesPage() {
                 <b>
                   #{d.order_id} · {d.product_name || ""}
                 </b>
-                <StatusBadge status={d.delivery_status} label={d.delivery_status.replace(/_/g, " ")} />
+                {/* Defect 2 (SQA, 5 Dec): the badge showed the raw status
+                    ("delivered"), the district raw ("Rajshahi") and the
+                    unit raw ("1 kg") — all three go through the Bangla
+                    labels now, like the dashboard does. */}
+                <StatusBadge status={d.delivery_status} label={t(`dlv_status_${d.delivery_status}`)} />
               </div>
-              <p className="mt-2 text-sm text-muted">
-                {d.quantity !== undefined ? `${fmtNum(d.quantity)} ${d.unit || ""}` : ""}
-                {d.district ? ` · ${d.district}` : ""}
+              <p className="mt-2 text-sm text-muted dark:text-nightmuted">
+                {d.quantity !== undefined ? `${fmtNum(d.quantity)} ${unitLabel(d.unit, lang)}` : ""}
+                {d.district ? ` · ${districtName(d.district, lang)}` : ""}
               </p>
               {(d.farmer_name || d.buyer_name) && (
-                <p className="mt-1 text-xs text-muted">
+                <p className="mt-1 text-xs text-muted dark:text-nightmuted">
                   {d.farmer_name ? `${t("farmerLabel")}: ${d.farmer_name}` : ""}
                   {d.buyer_name ? ` → ${t("buyerLabel")}: ${d.buyer_name}` : ""}
                 </p>
               )}
               {d.delivery_address && <p className="mt-2 text-[13px]">{d.delivery_address}</p>}
               {d.proof_note && (
-                <p className="mt-2 rounded-2xl bg-cream px-3 py-2 text-[13px] text-muted">
-                  {t("proofNote")}: {d.proof_note}
+                <p className="mt-2 rounded-2xl bg-cream px-3 py-2 text-[13px] text-muted dark:bg-white/10 dark:text-nightmuted">
+                  {t("proofNote")}:{" "}{d.proof_note}
                 </p>
               )}
               <div className="mt-4 flex flex-wrap gap-2">
@@ -93,6 +99,25 @@ export function DeliveriesPage() {
                     {t(n.labelKey)}
                   </Button>
                 ))}
+                {/* v7.21 (SQA, 5 Dec — transporter had no messaging access):
+                    the transporter messages the buyer and the farmer of
+                    this delivery, about this order. */}
+                {d.buyer_id != null && (
+                  <MessageButton
+                    otherUserId={d.buyer_id}
+                    orderId={d.order_id}
+                    label={t("messageBuyer")}
+                    size="sm"
+                  />
+                )}
+                {d.farmer_id != null && (
+                  <MessageButton
+                    otherUserId={d.farmer_id}
+                    orderId={d.order_id}
+                    label={t("messageFarmer")}
+                    size="sm"
+                  />
+                )}
               </div>
             </Card>
           ))}

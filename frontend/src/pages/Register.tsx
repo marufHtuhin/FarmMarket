@@ -45,7 +45,7 @@ export function RegisterPage() {
       const user = await doRegister(payload);
       setRegistered({ email: user.email, role: user.role });
     } catch (e) {
-      toast(apiErrorMessage(e), "error");
+      toast(apiErrorMessage(e, t), "error");
     } finally {
       setSubmitting(false);
     }
@@ -56,11 +56,11 @@ export function RegisterPage() {
       <div className="mx-auto max-w-lg py-8">
         <Card className="p-6 text-center sm:p-8">
           <MailCheck className="mx-auto h-12 w-12 text-leaf" />
-          <h1 className="mt-4 font-display text-2xl font-extrabold text-forest">{t("checkEmailTitle")}</h1>
-          <p className="mt-2 text-sm leading-relaxed text-muted">
+          <h1 className="mt-4 font-display text-2xl font-extrabold text-forest dark:text-paper">{t("checkEmailTitle")}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted dark:text-nightmuted">
             {t("checkEmailBody", { email: registered.email })}
           </p>
-          <p className="mt-2 text-xs text-muted">{t("checkEmailNote")}</p>
+          <p className="mt-2 text-xs text-muted dark:text-nightmuted">{t("checkEmailNote")}</p>
           <Button
             className="mt-6 w-full"
             size="lg"
@@ -76,8 +76,8 @@ export function RegisterPage() {
   return (
     <div className="mx-auto max-w-lg py-8">
       <Card className="p-6 sm:p-8">
-        <h1 className="font-display text-2xl font-extrabold text-forest">{t("registerTitle")}</h1>
-        <p className="mt-1 text-sm text-muted">{t("registerSubtitle")}</p>
+        <h1 className="font-display text-2xl font-extrabold text-forest dark:text-paper">{t("registerTitle")}</h1>
+        <p className="mt-1 text-sm text-muted dark:text-nightmuted">{t("registerSubtitle")}</p>
         <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
           <Field label={t("fullName")} required error={err(errors.name?.message)}>
             <Input type="text" autoComplete="name" {...register("name")} />
@@ -150,14 +150,14 @@ export function RegisterPage() {
           <Field label={t("business")}>
             <Input type="text" {...register("business_name")} />
           </Field>
-          <p className="text-xs leading-relaxed text-muted">{t("privacyNote")}</p>
+          <p className="text-xs leading-relaxed text-muted dark:text-nightmuted">{t("privacyNote")}</p>
           <Button type="submit" loading={submitting} className="w-full" size="lg">
             {t("registerLink")}
           </Button>
         </form>
-        <p className="mt-6 text-center text-sm text-muted">
+        <p className="mt-6 text-center text-sm text-muted dark:text-nightmuted">
           {t("haveAccount")}{" "}
-          <Link to="/login" className="font-bold text-leaf hover:underline">
+          <Link to="/login" className="font-bold text-ghorange hover:underline">
             {t("login")}
           </Link>
         </p>

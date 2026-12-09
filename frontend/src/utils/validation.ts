@@ -41,6 +41,8 @@ export const listingSchema = z.object({
   description: z.string().optional(),
   image_url: z.string().optional(),
   farm_id: z.number().optional(),
+  // v7.29: admin-managed category. Omitted = auto (name-based bucket).
+  category_id: z.number().optional(),
 });
 
 export type ListingForm = z.infer<typeof listingSchema>;

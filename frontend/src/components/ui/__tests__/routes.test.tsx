@@ -62,7 +62,9 @@ describe("MarketplacePage error state", () => {
     await waitFor(() => {
       expect(screen.getByText("Server exploded")).toBeInTheDocument();
     });
-    expect(screen.getByText("Try again")).toBeInTheDocument();
+    // ND-10(a): the retry button follows the page language (Bangla here),
+    // never the hardcoded English "Try again".
+    expect(screen.getByText("আবার চেষ্টা করুন")).toBeInTheDocument();
   });
 });
 
@@ -71,7 +73,7 @@ describe("ErrorState", () => {
     const onRetry = vi.fn();
     renderWithProviders(<ErrorState message="Boom" onRetry={onRetry} />);
     expect(screen.getByText("Boom")).toBeInTheDocument();
-    screen.getByText("Try again").click();
+    screen.getByText("আবার চেষ্টা করুন").click();
     expect(onRetry).toHaveBeenCalledOnce();
   });
 });

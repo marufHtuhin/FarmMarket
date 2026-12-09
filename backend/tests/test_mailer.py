@@ -1,9 +1,9 @@
 """Tests for the SMTP mailer service + forgot-password email wiring.
 
 No real email is ever sent here: smtplib.SMTP is mocked for the unit tests,
-and the forgot-password integration tests mock mailer.send_password_reset_email
-(BackgroundTasks runs synchronously under TestClient, so the mock is invoked
-before the test client returns).
+and the forgot-password integration tests mock
+mailer.send_password_reset_otp_email (BackgroundTasks runs synchronously
+under TestClient, so the mock is invoked before the test client returns).
 """
 import smtplib
 from types import SimpleNamespace
@@ -208,18 +208,17 @@ def test_public_base_url_no_headers_keeps_old_fallback_chain(monkeypatch):
     assert mailer.public_base_url() == "http://localhost:5173"  # no request at all
 
 
-# ---------------- reset / verification emails ----------------
-def test_send_password_reset_email(monkeypatch):
+# ---------------- reset (OTP) / verification emails ----------------
+def test_send_password_reset_otp_email(monkeypatch):
     calls = []
     monkeypatch.setattr(mailer, "send_email",
                         lambda to, subject, text, html=None: calls.append((to, subject, text, html)) or True)
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://app.example.com")
-    assert mailer.send_password_reset_email("u@x.t", "tok123") is True
+    assert mailer.send_password_reset_otp_email("u@x.t", "123456") is True
     to, subject, text, html = calls[0]
-    link = "https://app.example.com/reset-password?token=tok123"
     assert to == "u@x.t"
-    assert link in text and link in html
-    assert "1 hour" in text and "১ ঘণ্টা" in text
+    assert "123456" in text and "123456" in html
+    assert "10 minutes" in text and "১০ মিনিট" in text
+    assert "Do not share this code" in text
     assert "ignore this email" in text
     assert "reset" in subject.lower()
 
@@ -242,16 +241,16 @@ def test_send_verification_email(monkeypatch):
 def _record_send(monkeypatch):
     calls = []
 
-    def fake(to, token, request=None):
-        calls.append((to, token))
+    def fake(to, otp):
+        calls.append((to, otp))
         return True
 
-    monkeypatch.setattr(mailer, "send_password_reset_email", fake)
+    monkeypatch.setattr(mailer, "send_password_reset_otp_email", fake)
     return calls
 
 
 def test_forgot_password_sends_email_dev(client, monkeypatch):
-    """Dev + mailer configured: the email IS sent, but the token is NOT
+    """Dev + mailer configured: the email IS sent, but the code is NOT
     returned — the inbox is the only delivery, exactly like production.
     Returning it as well would let anyone reset any account with just
     its email address."""
@@ -260,8 +259,9 @@ def test_forgot_password_sends_email_dev(client, monkeypatch):
     register(client, "f@x.t", "farmer")
     r = client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
     assert r.status_code == 200
-    assert "reset_token" not in r.json()  # configured mailer => inbox only
-    assert len(calls) == 1 and calls[0][0] == "f@x.t" and calls[0][1]
+    assert "reset_code" not in r.json()  # configured mailer => inbox only
+    assert len(calls) == 1 and calls[0][0] == "f@x.t"
+    assert len(calls[0][1]) == 6 and calls[0][1].isdigit()
 
 
 def test_forgot_password_sends_email_production(client, monkeypatch):
@@ -271,21 +271,22 @@ def test_forgot_password_sends_email_production(client, monkeypatch):
     register(client, "f@x.t", "farmer")
     r = client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
     assert r.status_code == 200
-    assert "reset_token" not in r.json()  # never in production
-    assert len(calls) == 1 and calls[0][0] == "f@x.t" and calls[0][1]
+    assert "reset_code" not in r.json()  # never in production
+    assert len(calls) == 1 and calls[0][0] == "f@x.t"
+    assert len(calls[0][1]) == 6 and calls[0][1].isdigit()
 
 
 def test_forgot_password_unknown_email_sends_nothing(client, monkeypatch):
     _set_smtp(monkeypatch)
     calls = _record_send(monkeypatch)
     r = client.post("/api/v1/auth/forgot-password", json={"email": "ghost@x.t"})
-    assert r.status_code == 200 and "reset_token" not in r.json()
+    assert r.status_code == 200 and "reset_code" not in r.json()
     assert calls == []
 
 
-def test_forgot_password_no_mailer_sends_nothing_but_still_dev_token(client, monkeypatch):
+def test_forgot_password_no_mailer_sends_nothing_but_still_dev_code(client, monkeypatch):
     calls = _record_send(monkeypatch)
     register(client, "f@x.t", "farmer")
     r = client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
-    assert r.status_code == 200 and "reset_token" in r.json()
+    assert r.status_code == 200 and "reset_code" in r.json()
     assert calls == []

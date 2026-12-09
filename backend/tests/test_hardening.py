@@ -13,7 +13,7 @@ from conftest import register
 from app import schemas
 from app.database import get_db
 from app.main import (app as app_obj, get_cors_origins,
-                      validate_production_config)
+                      validate_production_config, validate_production_mailer)
 from app.security import create_access_token
 from app.services import rate_limit
 
@@ -79,6 +79,29 @@ def test_validate_production_config_noop_outside_production():
                                database_url="sqlite:///./farmmarket.db")
     validate_production_config(environment="test", secret_key="x",
                                database_url="sqlite:///./farmmarket.db")
+
+
+# ---------------- production mailer guard (audit v6 P2-19) ----------------
+def test_validate_production_mailer_refuses_unconfigured_production():
+    # Production + no mailer: reset codes / verification tokens would have
+    # no delivery path — refuse to start.
+    with pytest.raises(RuntimeError, match="no mailer is configured"):
+        validate_production_mailer(environment="production",
+                                   mailer_configured=False)
+
+
+def test_validate_production_mailer_accepts_configured_production():
+    # No raise: a mailer (Brevo/SMTP/...) is wired up.
+    validate_production_mailer(environment="production",
+                               mailer_configured=True)
+
+
+def test_validate_production_mailer_noop_outside_production():
+    # Dev/test must never trip: the plaintext-code dev fallback is the
+    # documented way the OTP flow is exercised without email.
+    validate_production_mailer(environment="development",
+                               mailer_configured=False)
+    validate_production_mailer(environment="test", mailer_configured=False)
 
 
 # ---------------- security headers ----------------
@@ -224,7 +247,7 @@ def test_forgot_password_production_warns_no_mailer(client, monkeypatch, caplog)
     with caplog.at_level(logging.WARNING, logger="app.main"):
         r = client.post("/api/v1/auth/forgot-password", json={"email": "f@x.t"})
     assert r.status_code == 200
-    assert "reset_token" not in r.json()  # still excluded in production
+    assert "reset_code" not in r.json()  # still excluded in production
     assert "no mailer configured" in caplog.text
     assert "NOT delivered" in caplog.text
 

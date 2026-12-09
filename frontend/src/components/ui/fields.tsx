@@ -3,7 +3,7 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTML
 import { Eye, EyeOff } from "lucide-react";
 
 const fieldCls =
-  "w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-ink min-w-0 placeholder:text-[#9aa79d] focus:border-leaf focus:outline-none focus:ring-2 focus:ring-[#d8ecdc] disabled:bg-cream disabled:text-muted";
+  "w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-ink min-w-0 placeholder:text-[#9aa79d] focus:border-ghorange focus:outline-none focus:ring-2 focus:ring-ghorange/25 disabled:bg-cream disabled:text-muted dark:border-nightline dark:bg-night dark:text-[#EDEBE3] dark:placeholder:text-nightmuted dark:focus:ring-ghorange/25 dark:disabled:bg-nightcard dark:disabled:text-nightmuted";
 
 export function Field({
   label,
@@ -20,12 +20,12 @@ export function Field({
 }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-1.5 block text-[13px] font-bold text-ink">
+      <span className="mb-1.5 block text-[13px] font-bold text-ink dark:text-[#EDEBE3]">
         {label}
         {required && <span className="ml-1 text-red-600">*</span>}
       </span>
       {children}
-      {hint && !error && <span className="mt-1 block text-xs text-muted">{hint}</span>}
+      {hint && !error && <span className="mt-1 block text-xs text-muted dark:text-nightmuted">{hint}</span>}
       {error && (
         <span role="alert" className="mt-1 block text-xs font-semibold text-red-700">
           {error}
@@ -56,7 +56,7 @@ export function PasswordInput({
         aria-label={show ? hideLabel : showLabel}
         aria-pressed={show}
         onClick={() => setShow((s) => !s)}
-        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted hover:text-ink"
+        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-muted hover:text-ink dark:text-nightmuted dark:hover:text-paper"
       >
         {show ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
       </button>

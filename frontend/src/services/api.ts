@@ -49,10 +49,20 @@ export interface Product {
   harvest_date?: string | null;
   available_until?: string | null;
   status?: string;
+  /** v7.31: admin feedback/reason on a rejected or restricted post
+      (shown to the farmer on "আমার পণ্য"). Null when there is none. */
+  moderation_note?: string | null;
   created_at?: string;
   farmer?: { id: number; name: string; district?: string; is_verified?: boolean };
   images?: ProductImage[];
   farm?: Farm | null;
+  /** v7.29: live category of the listing (admin-managed). Null on
+      legacy rows — the UI falls back to the name-based bucket. */
+  category_id?: number | null;
+  category_name?: string | null;
+  /** Total ordered quantity across live orders (pending/accepted/completed),
+   *  from GET /api/v1/products. Rejected/cancelled orders do not count. */
+  sold_count?: number;
 }
 
 export interface ProductIn {
@@ -66,6 +76,17 @@ export interface ProductIn {
   description?: string;
   image_url?: string;
   farm_id?: number | null;
+  /** v7.29: admin-managed category (GET /categories). Omitted = auto
+      (the UI falls back to the name-based bucket). */
+  category_id?: number | null;
+}
+
+/** v7.29: an admin-managed category (backend `categories` table). */
+export interface Category {
+  id: number;
+  name: string;
+  /** Live product count (GET /categories) — the admin page shows it. */
+  product_count?: number;
 }
 
 export interface Demand {
@@ -96,7 +117,15 @@ export interface Match {
   target_price: number;
   district: string;
   score: number;
-  reasons: string[];
+  // D10 (SQA, 4 Dec): the backend returns reason CODES, not English
+  // strings — the UI translates them via the dictionary.
+  reasons: MatchReason[];
+}
+
+export interface MatchReason {
+  code: string;
+  pct?: number;
+  days?: number;
 }
 
 export interface PriceRecord {
@@ -112,6 +141,62 @@ export interface PriceRecord {
   label?: "real" | "demo";
   /** True when a real price is older than 48h. Demo prices are never stale. */
   stale?: boolean;
+}
+
+/** One live BazarDor product (v7.26): today/yesterday/last-week/
+ *  last-month prices + the change vs yesterday, straight from the
+ *  Programming Hero open API via GET /prices/bazardor. */
+export interface BazardorProduct {
+  id: number | null;
+  slug: string;
+  name_bn: string;
+  category: string;
+  category_bn: string;
+  unit: string;
+  today: number;
+  yesterday: number;
+  last_week: number;
+  last_month: number;
+  change_dir: "up" | "down" | "flat";
+  change_pct: number;
+}
+
+export interface BazardorPrices {
+  source: string;
+  /** Server fetch time — the upstream carries no date field, so this is
+   *  the data date the page cites. */
+  fetched_at: string;
+  products: BazardorProduct[];
+  count: number;
+}
+
+/** One Dordekha basket row (v7.27): a DAM daily-report commodity for
+ *  one capital district. price_date is the row's own report date from
+ *  the API — shown exactly, never replaced with today. url is the
+ *  citable per-row Dordekha page. */
+export interface DordekhaRow {
+  key: string;
+  commodity_id?: number;
+  name_bn: string;
+  name_en: string;
+  retail_avg: number;
+  retail_min: number;
+  retail_max: number;
+  unit_bn: string;
+  unit_en: string;
+  price_date: string;
+  url: string;
+}
+
+export interface DordekhaPrices {
+  source: string;
+  fetched_at: string;
+  /** Snapshot date as the API reports it (latest DAM report day). */
+  date: string;
+  district: string;
+  district_bn: string;
+  rows: DordekhaRow[];
+  count: number;
 }
 
 /** Latest PriceObservation per hub x crop, from GET /api/v1/prices/latest. */
@@ -143,6 +228,8 @@ export interface Order {
   status: string;
   created_at?: string;
   delivery_address?: string;
+  /** "cod" when recorded; older rows may still hold "bkash"/"nagad". Null for older orders. */
+  payment_method?: string | null;
   // GET /orders/{id} returns the parties as nested objects (never flat
   // buyer_name/farmer_name/transporter_id fields); /orders/my returns
   // neither. See backend/app/main.py order_detail.
@@ -151,6 +238,30 @@ export interface Order {
   transporter?: { id: number; name: string } | null;
   offer_id?: number | null;
   delivery_status?: string | null;
+  // Third-party courier assignment (see deliveryPartnersApi).
+  delivery_partner?: { id: number; name: string; slug: string; website?: string | null } | null;
+  tracking_id?: string | null;
+  delivery_fee?: number | null;
+  delivery_zone?: string | null;
+  checkout_id?: string | null;
+  phone?: string | null;
+}
+
+/** Guest track-lookup result: no phone number, no address — the lookup
+ *  proves the caller already knows both. */
+export interface TrackedOrder {
+  id: number;
+  product_name: string;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  total_amount: number;
+  delivery_fee?: number | null;
+  status: string;
+  delivery_status?: string | null;
+  delivery_partner?: { id: number; name: string; slug: string; website?: string | null } | null;
+  tracking_id?: string | null;
+  created_at?: string;
 }
 
 export interface NotificationItem {
@@ -172,8 +283,16 @@ export interface ChatParticipant {
 
 export interface ChatConversation {
   id: number;
-  farmer_id: number;
-  buyer_id: number;
+  // v7.21: exactly two of these are set — a transporter thread has
+  // transporter_id set and exactly one of farmer_id/buyer_id set.
+  farmer_id: number | null;
+  buyer_id: number | null;
+  transporter_id?: number | null;
+  order_id?: number | null;
+  // v7.22: an order-anchored thread's subject — the thread's OWN order's
+  // product, resolved server-side from the order (same single source of
+  // truth as every order view). None for listing threads.
+  order_product_name?: string | null;
   other: ChatParticipant;
   listing_id?: number | null;
   listing_name?: string | null;
@@ -202,7 +321,7 @@ export interface DashboardData {
   total_orders?: number;
   open_demands?: number;
   total_spent?: number;
-  recent_orders?: number;
+  delivered_orders?: number;
 }
 
 export interface Farm {
@@ -267,7 +386,9 @@ export interface Delivery {
   delivery_status: string;
   delivery_address?: string;
   district?: string;
+  farmer_id?: number;
   farmer_name?: string;
+  buyer_id?: number;
   buyer_name?: string;
   proof_note?: string | null;
 }
@@ -277,6 +398,14 @@ export interface AdminActivity {
   title: string;
   detail: string;
   created_at?: string | null;
+  // ND-2 (SQA, 4 Dec): the parts of `detail`, sent structured so the
+  // frontend can translate each one instead of rendering the backend's
+  // pre-formatted English string (role code, "Tomato · 1 kg", district).
+  detail_role?: string;
+  detail_product?: string | null;
+  detail_quantity?: number;
+  detail_unit?: string | null;
+  detail_district?: string | null;
 }
 
 export interface AdminStats {
@@ -293,16 +422,48 @@ export interface AdminUser extends User {
   is_verified: boolean;
 }
 
+/** v7.31: a farmer post as the admin moderation view returns it. */
+export interface AdminProduct {
+  id: number;
+  name: string;
+  farmer_id: number;
+  farmer_name?: string | null;
+  farmer_email?: string | null;
+  farmer_verified?: boolean;
+  quantity: number;
+  unit: string;
+  price_per_unit: number;
+  district: string;
+  description?: string;
+  image_url?: string;
+  category_name?: string | null;
+  status: string;
+  moderation_note?: string | null;
+  created_at?: string;
+}
+
+export type ModerationStatus = "available" | "rejected" | "hidden" | "restricted" | "removed";
+
 export interface AuditLog {
   id: number;
   action: string;
   actor_id?: number | null;
   actor_name?: string;
+  actor_role?: string;
   details?: string | Record<string, unknown>;
   created_at?: string;
 }
 
+/** v7.33: audit logs are server-paginated (10/page in the admin UI). */
+export interface AuditLogPage {
+  items: AuditLog[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface DataSource {
+  id: number;
   name: string;
   kind: string;
   endpoint?: string;
@@ -338,21 +499,6 @@ export interface ForecastResponse {
   warnings?: string[];
 }
 
-export interface VisionResult {
-  grade: string;
-  ripeness?: string | null;
-  disease?: string | null;
-  confidence: number;
-  price_multiplier?: number | null;
-  suggested_price?: number | null;
-  needs_manual_review?: boolean;
-  reasons?: string[];
-  warnings?: string[];
-  image_sha256?: string;
-  model_version?: string;
-  price_applied?: boolean;
-}
-
 export interface AdvisorAdvice {
   mode: string;
   expected_fidelity?: string;
@@ -379,94 +525,6 @@ export interface AssistantConversation {
   messages?: AssistantMessage[];
 }
 
-export interface LogisticsStop {
-  id: string;
-  lat: number;
-  lon: number;
-  load_kg: number;
-  service_min?: number;
-  window_start_min?: number;
-  window_end_min?: number;
-  max_transit_min?: number;
-}
-
-export interface LogisticsPlanIn {
-  depot: { lat: number; lon: number };
-  stops: LogisticsStop[];
-  vehicles: Array<{
-    id: string;
-    capacity_kg: number;
-    refrigerated?: boolean;
-    shelf_life_factor?: number;
-  }>;
-  mode?: "delivery" | "collection";
-  road_provider?: "haversine" | "osrm";
-  carbon_tradeoff?: number[];
-}
-
-export interface LogisticsPlan {
-  totals: {
-    vehicles_used: number;
-    distance_km: number;
-    minutes: number;
-    co2_kg: number;
-    late_min: number;
-    spoilage_risk_min: number;
-  };
-  routes: Array<{
-    vehicle_id: string;
-    refrigerated?: boolean;
-    load_kg: number;
-    capacity_kg: number;
-    distance_km: number;
-    co2_kg: number;
-    stops: Array<{ stop_id: string; arrive_min: number; late_min: number }>;
-  }>;
-  improvement_vs_baseline?: { objective_pct: number; co2_pct: number; minutes_pct: number };
-  carbon_tradeoff?: Array<{ co2_per_kg_weight: number; minutes: number; co2_kg: number; distance_km: number }>;
-  notes?: string[];
-  road_provider?: string;
-}
-
-export interface BatchPublic {
-  batch_code: string;
-  crop: string;
-  variety?: string;
-  origin_district: string;
-  harvested_at?: string | null;
-  // cold_chain_check entries carry temp_c as the seal summary object
-  // {min, max, avg} (same shape as cold_chain.temp_c); older payloads may
-  // carry a plain number. BatchView handles both.
-  timeline: Array<{ time: string; event: string; readings?: number; status?: string; temp_c?: number | { min: number; max: number; avg: number } | null }>;
-  cold_chain: {
-    n_readings: number;
-    simulated_readings?: number;
-    status?: string;
-    temp_c?: { min: number; max: number; avg: number } | null;
-    rh_pct?: { min: number; max: number } | null;
-    temp_excursions?: number;
-    minutes_out_of_temp_range?: number;
-  };
-  integrity: {
-    chain_valid: boolean;
-    blocks: number;
-    head_hash: string;
-    unsealed_readings?: number;
-    externally_anchored?: boolean;
-    note?: string;
-  };
-  // Exact URL the QR encodes (GET /twin/public/{code} -> verify_url), so the
-  // UI can show what the QR points at without scanning it.
-  verify_url?: string;
-}
-
-export interface BatchMine {
-  batch_code: string;
-  crop: string;
-  quantity_kg: number;
-  created_at?: string;
-}
-
 export interface WeatherDay {
   date: string;
   temp_max_c: number | null;
@@ -475,6 +533,11 @@ export interface WeatherDay {
   rain_probability_pct?: number | null;
   weather_code: number | null;
   condition: string;
+  /** v7.28: sunrise/sunset as UTC ISO (converted from hub wall time),
+      today's UV max — feed the UV tab + the hourly chart markers. */
+  sunrise?: string | null;
+  sunset?: string | null;
+  uv_index_max?: number | null;
 }
 
 export interface WeatherCurrent {
@@ -483,6 +546,22 @@ export interface WeatherCurrent {
   humidity_pct: number | null;
   precipitation_mm: number | null;
   wind_speed_kmh: number | null;
+  weather_code: number | null;
+  condition: string;
+  /** v7.28: detail-tab values — wind direction (degrees), surface
+      pressure (hPa), visibility (m). Absent (undefined) on older cached
+      payloads; the tabs then show their unavailable state. */
+  wind_direction_deg?: number | null;
+  pressure_hpa?: number | null;
+  visibility_m?: number | null;
+}
+
+/** One hourly slot for the next-24h chart: time is UTC ISO (converted
+    from the hub wall time, same as current.time). */
+export interface WeatherHour {
+  time: string;
+  temperature_c: number | null;
+  precipitation_probability_pct?: number | null;
   weather_code: number | null;
   condition: string;
 }
@@ -498,6 +577,9 @@ export interface WeatherResponse {
   current?: WeatherCurrent;
   past?: WeatherDay[];
   forecast?: WeatherDay[];
+  /** v7.28: next 24 hourly slots (empty when the API has no hourly
+      block — the chart then shows its unavailable state). */
+  hourly?: WeatherHour[];
   notes?: string[];
   /** True when the payload came from a direct browser call to Open-Meteo
       (utils/openmeteo.ts fallback), not from the backend. */
@@ -620,7 +702,9 @@ export const authApi = {
     api.post("/auth/logout", { refresh_token: refreshToken }).then((r) => r.data).catch(() => null),
   me: () => api.get<User>("/auth/me").then((r) => r.data),
   forgotPassword: (email: string) =>
-    api.post<{ message: string; reset_token?: string }>("/auth/forgot-password", { email }).then((r) => r.data),
+    api.post<{ message: string; reset_code?: string }>("/auth/forgot-password", { email }).then((r) => r.data),
+  verifyResetOtp: (email: string, otp: string) =>
+    api.post<{ reset_token: string }>("/auth/verify-reset-otp", { email, otp }).then((r) => r.data),
   resetPassword: (token: string, newPassword: string) =>
     api.post("/auth/reset-password", { token, new_password: newPassword }).then((r) => r.data),
   verifyEmail: (token: string) =>
@@ -637,12 +721,26 @@ export const metaApi = {
   crops: () => api.get<CropCatalogItem[]>("/crops").then((r) => r.data),
 };
 
+/** v7.29: admin-managed categories — the live list every category
+    surface (bar, dropdowns, filters, forms) reads from. */
+export const categoriesApi = {
+  list: () => api.get<Category[]>("/categories").then((r) => r.data),
+  create: (name: string) => api.post<Category>("/categories", { name }).then((r) => r.data),
+  rename: (id: number, name: string) =>
+    api.put<Category>(`/categories/${id}`, { name }).then((r) => r.data),
+  remove: (id: number) => api.delete<{ message: string }>(`/categories/${id}`).then((r) => r.data),
+};
+
 export const productsApi = {
   list: (params?: { search?: string; district?: string }) =>
     api.get<Product[]>("/products", { params }).then((r) => r.data),
   get: (id: number) => api.get<Product>(`/products/${id}`).then((r) => r.data),
-  create: (data: ProductIn) => api.post<{ message: string; id: number }>("/products", data).then((r) => r.data),
-  update: (id: number, data: ProductIn) => api.put(`/products/${id}`, data).then((r) => r.data),
+  /** v7.31: the farmer's OWN posts, every status except removed, with
+      the admin's moderation note — the public list is live-only. */
+  mine: () => api.get<Product[]>("/products/mine").then((r) => r.data),
+  create: (data: ProductIn) => api.post<{ message: string; id: number; status?: string }>("/products", data).then((r) => r.data),
+  update: (id: number, data: ProductIn) =>
+    api.put<{ message: string; resubmitted?: boolean }>(`/products/${id}`, data).then((r) => r.data),
   remove: (id: number) => api.delete(`/products/${id}`).then((r) => r.data),
   uploadImages: (id: number, files: File[], onProgress?: (pct: number) => void) => {
     const fd = new FormData();
@@ -685,6 +783,23 @@ export const matchesApi = {
 export const pricesApi = {
   list: (params?: { product_name?: string; district?: string }) =>
     api.get<PriceRecord[]>("/prices", { params }).then((r) => r.data),
+  /** Live BazarDor prices (v7.26): the public prices page's only source.
+   *  Server-side fetch of the Programming Hero open API, 1h cache; the
+   *  backend answers 503 when the upstream is unreachable, so the UI can
+   *  show the honest "live price load hoyni" state. */
+  bazardor: () =>
+    api
+      .get<BazardorPrices>("/prices/bazardor")
+      .then((r) => r.data),
+  /** Division prices from Dordekha / DAM (v7.27): one capital district's
+   *  basket, server-side fetch, 1h cache; the backend answers 503 when
+   *  Dordekha is unreachable, so the UI can show the honest "live price
+   *  load hoyni" state instead of any invented division price. Dhaka is
+   *  never fetched here — it keeps the BazarDor table. */
+  dordekha: (district: string) =>
+    api
+      .get<DordekhaPrices>("/prices/dordekha", { params: { district } })
+      .then((r) => r.data),
   /** Latest observation per hub x crop, with source, timestamps and labels. */
   latest: (params?: { hub?: string; crop?: string }) =>
     api
@@ -705,15 +820,90 @@ export const pricesApi = {
     api.get<{ items: LatestPrice[]; count: number }>("/prices/manual", { params: { limit } }).then((r) => r.data),
 };
 
+export type PaymentMethod = "cod";
+
 export const ordersApi = {
   listMine: () => api.get<Order[]>("/orders/my").then((r) => r.data),
   get: (id: number) => api.get<Order>(`/orders/${id}`).then((r) => r.data),
-  create: (data: { product_id: number; quantity: number; delivery_address?: string }) =>
+  create: (data: { product_id: number; quantity: number; delivery_address?: string; payment_method?: PaymentMethod; phone?: string }) =>
     api.post<{ message: string; order_id: number; total_amount: number }>("/orders", data).then((r) => r.data),
+  /** One cart checkout: the server computes the delivery fee from the
+   *  zone + live cart weight and stores it on the first order only. */
+  checkout: (data: {
+    lines: Array<{ product_id: number; quantity: number }>;
+    delivery_address: string;
+    delivery_zone: "dhaka" | "outside";
+    phone: string;
+  }) =>
+    api
+      .post<{
+        message: string;
+        checkout_id: string;
+        order_ids: number[];
+        subtotal: number;
+        delivery_fee: number;
+        total: number;
+        delivery_zone: string;
+        weight_kg: number;
+      }>("/orders/checkout", data)
+      .then((r) => r.data),
+  /** Public delivery-charge quote (display only — checkout recomputes). */
+  deliveryFeeQuote: (zone: "dhaka" | "outside", weightKg: number) =>
+    api
+      .get<{ zone: string; weight_kg: number; delivery_fee: number }>("/delivery-fee", {
+        params: { zone, weight_kg: weightKg },
+      })
+      .then((r) => r.data),
+  /** Guest order lookup by order id + checkout phone (no login). */
+  track: (orderId: number, phone: string) =>
+    api
+      .get<TrackedOrder>("/orders/track", { params: { order_id: orderId, phone } })
+      .then((r) => r.data),
   setStatus: (id: number, status: string) =>
     api.patch(`/orders/${id}/status`, { status }).then((r) => r.data),
-  assign: (id: number, transporterId: number) =>
-    api.patch(`/orders/${id}/assign`, { transporter_id: transporterId }).then((r) => r.data),
+  /** Assign delivery: own transporter OR a third-party courier partner. */
+  assign: (
+    id: number,
+    payload: { transporter_id: number } | { partner_id: number; delivery_fee?: number | null; tracking_id?: string }
+  ) => api.patch(`/orders/${id}/assign`, payload).then((r) => r.data),
+};
+
+/** Third-party delivery partners (Steadfast, Pathao, RedX, Paperfly, ...).
+ *  Public list returns active partners only; the admin list returns all. */
+export interface DeliveryPartner {
+  id: number;
+  name: string;
+  slug: string;
+  website?: string | null;
+  coverage?: string | null;
+  base_fee?: number | null;
+  per_kg_fee?: number | null;
+  cod_fee?: number | null;
+  cod_supported: boolean;
+  /** Admin list only — the public list omits it (active partners only). */
+  is_active?: boolean;
+}
+
+export interface DeliveryPartnerIn {
+  name: string;
+  slug: string;
+  website?: string;
+  coverage?: string;
+  base_fee?: number | null;
+  per_kg_fee?: number | null;
+  cod_fee?: number | null;
+  cod_supported?: boolean;
+  is_active?: boolean;
+}
+
+export const deliveryPartnersApi = {
+  list: () => api.get<DeliveryPartner[]>("/delivery-partners").then((r) => r.data),
+  listAdmin: () => api.get<DeliveryPartner[]>("/admin/delivery-partners").then((r) => r.data),
+  create: (data: DeliveryPartnerIn) =>
+    api.post<DeliveryPartner>("/admin/delivery-partners", data).then((r) => r.data),
+  update: (id: number, data: Partial<DeliveryPartnerIn>) =>
+    api.patch<DeliveryPartner>(`/admin/delivery-partners/${id}`, data).then((r) => r.data),
+  remove: (id: number) => api.delete(`/admin/delivery-partners/${id}`).then((r) => r.data),
 };
 
 export const offersApi = {
@@ -755,7 +945,11 @@ export const transportersApi = {
 
 export const conversationsApi = {
   list: () => api.get<ChatConversation[]>("/conversations").then((r) => r.data),
-  create: (data: { other_user_id: number; listing_id?: number | null; offer_id?: number | null }) =>
+  // v7.20: the thread view loads its own conversation — the inbox list
+  // hides empty threads, so resolving the thread from the list made a
+  // freshly created (empty) thread show "conversation not found".
+  get: (id: number) => api.get<ChatConversation>(`/conversations/${id}`).then((r) => r.data),
+  create: (data: { other_user_id: number; listing_id?: number | null; offer_id?: number | null; order_id?: number | null }) =>
     api.post<ChatConversation>("/conversations", data).then((r) => r.data),
   unreadCount: () => api.get<{ unread: number }>("/conversations/unread-count").then((r) => r.data),
   getMessages: (id: number) => api.get<ChatMessage[]>(`/conversations/${id}/messages`).then((r) => r.data),
@@ -781,8 +975,20 @@ export const adminApi = {
     api.get<AdminUser[] | { items: AdminUser[]; total: number }>("/admin/users", { params }).then((r) => r.data),
   verifyUser: (id: number, isVerified: boolean) =>
     api.patch(`/admin/users/${id}/verify`, { is_verified: isVerified }).then((r) => r.data),
-  auditLogs: () => api.get<AuditLog[]>("/admin/audit-logs").then((r) => r.data),
+  /** v7.31: post moderation — the approval queue + every post. */
+  moderationProducts: (status?: string) =>
+    api
+      .get<{ items: AdminProduct[]; total: number }>("/admin/products", { params: status ? { status } : {} })
+      .then((r) => r.data),
+  moderateProduct: (id: number, data: { status: ModerationStatus; note?: string }) =>
+    api.patch<AdminProduct>(`/admin/products/${id}/moderation`, data).then((r) => r.data),
+  auditLogs: (params?: { page?: number; page_size?: number }) =>
+    api.get<AuditLogPage>("/admin/audit-logs", { params }).then((r) => r.data),
   dataSources: () => api.get<DataSource[]>("/admin/data-sources").then((r) => r.data),
+  syncDataSource: (id: number) =>
+    api.post<{ id: number; name: string; kind: string; status: string; last_sync_at?: string | null; message: string }>(
+      `/admin/data-sources/${id}/sync`, {}
+    ).then((r) => r.data),
 };
 
 export const forecastApi = {
@@ -800,34 +1006,6 @@ export const forecastApi = {
 export const weatherApi = {
   get: (hub: string) =>
     api.get<WeatherResponse>(`/weather/${encodeURIComponent(hub)}`).then((r) => r.data),
-};
-
-export const visionApi = {
-  status: () =>
-    api
-      .get<{ models: Record<string, unknown>; grade_table?: unknown; min_confidence?: number }>("/vision/status")
-      .then((r) => r.data),
-  assess: (
-    image: File,
-    crop: string,
-    opts?: { referencePrice?: number; productId?: number; applyPrice?: boolean },
-    onProgress?: (pct: number) => void
-  ) => {
-    const fd = new FormData();
-    fd.append("image", image);
-    fd.append("crop", crop);
-    if (opts?.referencePrice) fd.append("reference_price", String(opts.referencePrice));
-    if (opts?.productId) fd.append("product_id", String(opts.productId));
-    if (opts?.applyPrice) fd.append("apply_price", "true");
-    return api
-      .post<VisionResult>("/vision/assess", fd, {
-        headers: { "Content-Type": "multipart/form-data" },
-        onUploadProgress: (e) => {
-          if (e.total && onProgress) onProgress(Math.round((e.loaded * 100) / e.total));
-        },
-      })
-      .then((r) => r.data);
-  },
 };
 
 export const advisorApi = {
@@ -987,28 +1165,4 @@ export async function streamAssistantChat(
   return done;
 }
 
-export const logisticsApi = {
-  plan: (data: LogisticsPlanIn) => api.post<LogisticsPlan>("/logistics/plan", data).then((r) => r.data),
-  optimize: (data: LogisticsPlanIn) => api.post<LogisticsPlan>("/logistics/optimize", data).then((r) => r.data),
-};
 
-export const twinApi = {
-  create: (data: {
-    crop: string;
-    origin_district: string;
-    quantity_kg: number;
-    variety?: string;
-    harvested_at?: string | null;
-    order_id?: number | null;
-  }) => api.post<{ batch_code: string; public_url: string }>("/twin/batches", data).then((r) => r.data),
-  mine: () => api.get<BatchMine[]>("/twin/batches/mine").then((r) => r.data),
-  public: (code: string) => api.get<BatchPublic>(`/twin/public/${encodeURIComponent(code)}`).then((r) => r.data),
-  verify: (code: string) =>
-    api
-      .get<{ valid: boolean; blocks: number; head_hash: string; unsealed_readings?: number; anchored_externally?: boolean }>(
-        `/twin/batches/${encodeURIComponent(code)}/verify`
-      )
-      .then((r) => r.data),
-  seal: (code: string) => api.post(`/twin/batches/${encodeURIComponent(code)}/seal`, {}).then((r) => r.data),
-  qrUrl: (code: string) => `/api/v1/twin/batches/${encodeURIComponent(code)}/qr`,
-};

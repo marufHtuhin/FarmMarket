@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
+import { useLang } from "../i18n/LanguageContext";
 
 type ToastKind = "success" | "error" | "info";
 interface ToastItem {
@@ -16,6 +17,7 @@ interface ToastCtx {
 const Ctx = createContext<ToastCtx | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t: tr } = useLang();
   const [items, setItems] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
 
@@ -56,7 +58,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              aria-label="Dismiss"
+              aria-label={tr("dismiss")}
               className="shrink-0 rounded-full p-0.5 opacity-80 hover:opacity-100"
             >
               <X className="h-4 w-4" />

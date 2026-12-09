@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import models, schemas
 from ..database import get_db
 from ..security import get_current_user, require_role
+from ..services.bn_text import qty_bn, unit_bn
 
 router = APIRouter(prefix="/api/v1/offers", tags=["offers"])
 
@@ -27,9 +28,13 @@ def create_offer(data: schemas.OfferIn, db: Session = Depends(get_db),
                          offered_price=Decimal(str(data.offered_price)),
                          message=data.message)
     db.add(offer)
-    db.add(models.Notification(user_id=p.farmer_id, title="New offer",
-             message=f"{user.name} offered {data.offered_price} per {p.unit} "
-                     f"for {data.quantity} {p.unit} of {p.name}."))
+    # v7.21: name the offer in the notification (flush first so the id
+    # exists) — the farmer otherwise cannot tell which offer this is
+    # about from the notification alone.
+    db.flush()
+    db.add(models.Notification(user_id=p.farmer_id, title="নতুন অফার",
+             message=f"অফার #{offer.id}: {user.name} {qty_bn(data.quantity)} {unit_bn(p.unit)} {p.name} এর জন্য "
+                     f"{data.offered_price} ৳/{unit_bn(p.unit)} অফার করেছেন।"))
     db.commit()
     db.refresh(offer)
     return {"id": offer.id, "status": offer.status}
@@ -97,15 +102,23 @@ def update_offer(oid: int, data: schemas.OfferStatusIn, db: Session = Depends(ge
                              status="accepted", offer_id=o.id)
         db.add(order)
         o.status = "accepted"
-        db.add(models.Notification(user_id=o.buyer_id, title="Offer accepted",
-                 message=f"Your offer on {o.product.name} was accepted."))
+        # Notifications are stored in Bangla (the UI renders them raw):
+        # an English "Offer accepted" inside a Bengali UI was SQA D10.
+        # v7.21: name the order that was created (flush first so the id
+        # exists) — the buyer otherwise cannot tell which order this
+        # acceptance turned into.
+        db.flush()
+        db.add(models.Notification(user_id=o.buyer_id, title="অফার গৃহীত হয়েছে",
+                 message=f"অফার #{o.id} গৃহীত হয়েছে — অর্ডার #{order.id}: {o.product.name}।"))
         db.commit()
         db.refresh(order)
         return {"id": o.id, "status": o.status, "order_id": order.id}
 
     o.status = data.status
     recipient_id = o.buyer_id if data.status == "rejected" else o.farmer_id
-    db.add(models.Notification(user_id=recipient_id, title=f"Offer {data.status}",
-             message=f"Offer on {o.product.name} was {data.status}."))
+    status_bn = {"rejected": "প্রত্যাখ্যাত হয়েছে",
+                 "cancelled": "বাতিল হয়েছে"}.get(data.status, data.status)
+    db.add(models.Notification(user_id=recipient_id, title=f"অফার {status_bn}",
+             message=f"অফার #{o.id}: {o.product.name} পণ্যের অফার {status_bn}।"))
     db.commit()
     return {"id": o.id, "status": o.status, "order_id": None}

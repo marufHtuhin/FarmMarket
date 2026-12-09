@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -81,12 +82,15 @@ def _round(value, digits: int = 1):
     return int(rounded) if digits == 0 else rounded
 
 
-def _daily_rows(data: dict, include_probability: bool) -> list[dict]:
+def _daily_rows(data: dict, include_probability: bool, tz_name: str | None = None) -> list[dict]:
     """Parse Open-Meteo's parallel daily arrays into per-day dicts.
 
     Arrays may be shorter than the date list (or a variable absent) when the
     API has no value for a day — those fields become None, never 0 or a
-    guessed value.
+    guessed value. Sunrise/sunset arrive as hub-local wall times and are
+    converted to UTC ISO (same as current.time, v7.24) when tz_name is
+    given; without it they stay raw wall strings (fetch_daily_outlook
+    drops them from its output anyway).
     """
     daily = data.get("daily") or {}
     dates = daily.get("time") or []
@@ -100,6 +104,9 @@ def _daily_rows(data: dict, include_probability: bool) -> list[dict]:
     rain = col("precipitation_sum")
     codes = col("weather_code")
     prob = col("precipitation_probability_max")
+    sunrise = col("sunrise")
+    sunset = col("sunset")
+    uv = col("uv_index_max")
 
     def at(values: list, i: int):
         return values[i] if i < len(values) else None
@@ -114,11 +121,105 @@ def _daily_rows(data: dict, include_probability: bool) -> list[dict]:
             "rain_mm": _round(at(rain, i)),
             "weather_code": code,
             "condition": condition_for_code(code),
+            # v7.28 (MSN weather layout): the UV tab reads today's max,
+            # and the hourly chart marks sunrise/sunset from these rows.
+            "sunrise": _hub_time_to_utc_iso(at(sunrise, i), tz_name) if tz_name else at(sunrise, i),
+            "sunset": _hub_time_to_utc_iso(at(sunset, i), tz_name) if tz_name else at(sunset, i),
+            "uv_index_max": _round(at(uv, i)),
         }
         if include_probability:
             row["rain_probability_pct"] = _round(at(prob, i), 0)
         rows.append(row)
     return rows
+
+
+def _hub_time_to_utc_iso(wall: str | None, tz_name: str | None) -> str | None:
+    """Open-Meteo's ``current.time`` is a naive wall time in the hub's own
+    timezone (the request uses ``timezone: "auto"``, so the payload says
+    e.g. ``"timezone": "Asia/Dhaka"`` and ``"time": "2026-12-06T17:45"``).
+    The frontend's parseApiDate treats naive datetimes as UTC, so passing
+    the wall time through made the observation time render ~6h ahead
+    (17:45 shown as 23:45 — v7.24 SQA, 6 Dec). Interpret the wall time in
+    the hub zone and emit an unambiguous UTC ISO string instead. A value
+    that already carries an offset is converted as-is. Returns the raw
+    value when it cannot be parsed — never crash, never invent."""
+    if not wall:
+        return wall
+    try:
+        naive = datetime.fromisoformat(wall)
+        if naive.tzinfo is not None:
+            return naive.astimezone(timezone.utc).isoformat()
+        tz = ZoneInfo(tz_name) if tz_name else timezone.utc
+        return naive.replace(tzinfo=tz).astimezone(timezone.utc).isoformat()
+    except (ValueError, KeyError):
+        return wall
+
+
+def _wall_hour(utc_iso: str | None, tz_name: str | None) -> str | None:
+    """UTC ISO instant -> hub-local wall hour string ("2026-12-07T23:00").
+
+    The hourly arrays are naive wall times in the hub zone, so the slice
+    start is found by string comparison against this wall hour. Returns
+    None when the instant or the zone cannot be parsed — the caller then
+    falls back to the first hourly entry instead of crashing."""
+    if not utc_iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(utc_iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        tz = ZoneInfo(tz_name) if tz_name else timezone.utc
+        return dt.astimezone(tz).strftime("%Y-%m-%dT%H:00")
+    except (ValueError, KeyError):
+        return None
+
+
+def _hourly_next_24h(data: dict, current_time_utc_iso: str | None, tz_name: str | None) -> list[dict]:
+    """Next 24 hourly slots starting at the current hub hour.
+
+    The Forecast API returns hourly arrays for the whole past+forecast
+    window (15 days x 24h); the page's hourly chart only needs the next
+    24h, so slice them here and keep the payload small. Times are
+    converted to UTC ISO (same as current.time, v7.24) so the frontend
+    formats them in the hub zone whatever the viewer's timezone is.
+    A missing/short hourly block yields an empty list — the chart then
+    shows its honest unavailable state, never invented hours."""
+    hourly = data.get("hourly") or {}
+    times = hourly.get("time") or []
+    if not isinstance(times, list) or not times:
+        return []
+
+    def col(name: str) -> list:
+        values = hourly.get(name)
+        return values if isinstance(values, list) else []
+
+    temps = col("temperature_2m")
+    probs = col("precipitation_probability")
+    codes = col("weather_code")
+
+    def at(values: list, i: int):
+        return values[i] if i < len(values) else None
+
+    start = _wall_hour(current_time_utc_iso, tz_name)
+    idx = 0
+    if start:
+        for i, t in enumerate(times):
+            if isinstance(t, str) and t >= start:
+                idx = i
+                break
+        else:
+            idx = len(times)
+    hours = []
+    for i in range(idx, min(idx + 24, len(times))):
+        code = at(codes, i)
+        hours.append({
+            "time": _hub_time_to_utc_iso(times[i], tz_name),
+            "temperature_c": _round(at(temps, i)),
+            "precipitation_probability_pct": _round(at(probs, i), 0),
+            "weather_code": code,
+            "condition": condition_for_code(code),
+        })
+    return hours
 
 
 def _get_json(client: httpx.Client, url: str, params: dict) -> dict:
@@ -145,9 +246,15 @@ def fetch_weather(lat: float, lon: float, client: httpx.Client | None = None,
         try:
             forecast = _get_json(client, FORECAST_URL, {
                 "latitude": lat, "longitude": lon,
-                "current": "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
+                # v7.28 (MSN weather layout): wind direction, surface
+                # pressure and visibility feed the detail tabs; the
+                # hourly block feeds the 24h temperature chart; sunrise/
+                # sunset mark the chart and UV max feeds the UV tab.
+                "current": "temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,"
+                           "wind_direction_10m,surface_pressure,visibility",
+                "hourly": "temperature_2m,precipitation_probability,weather_code",
                 "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,"
-                         "precipitation_probability_max,weather_code",
+                         "precipitation_probability_max,weather_code,sunrise,sunset,uv_index_max",
                 "past_days": PAST_DAYS,
                 "forecast_days": FORECAST_DAYS,
                 "timezone": "auto",
@@ -167,7 +274,8 @@ def fetch_weather(lat: float, lon: float, client: httpx.Client | None = None,
             client.close()
 
     today_iso = today.isoformat()
-    rows = _daily_rows(forecast, include_probability=True)
+    tz_name = forecast.get("timezone")
+    rows = _daily_rows(forecast, include_probability=True, tz_name=tz_name)
     past: list[dict] = []
     future: list[dict] = []
     for row in rows:
@@ -183,21 +291,30 @@ def fetch_weather(lat: float, lon: float, client: httpx.Client | None = None,
 
     current = forecast.get("current") or {}
     code = current.get("weather_code")
+    current_time = _hub_time_to_utc_iso(current.get("time"), forecast.get("timezone"))
     return {
         "source": SOURCE,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "timezone": forecast.get("timezone"),
         "current": {
-            "time": current.get("time"),
+            # v7.24: hub-local wall time -> UTC ISO (see _hub_time_to_utc_iso).
+            "time": current_time,
             "temperature_c": _round(current.get("temperature_2m")),
             "humidity_pct": _round(current.get("relative_humidity_2m"), 0),
             "precipitation_mm": _round(current.get("precipitation")),
             "wind_speed_kmh": _round(current.get("wind_speed_10m")),
+            # v7.28: detail-tab values — wind direction (degrees),
+            # surface pressure (hPa), visibility (m). Missing stays None.
+            "wind_direction_deg": _round(current.get("wind_direction_10m"), 0),
+            "pressure_hpa": _round(current.get("surface_pressure")),
+            "visibility_m": _round(current.get("visibility"), 0),
             "weather_code": code,
             "condition": condition_for_code(code),
         },
         "past": past,
         "forecast": future,
+        # v7.28: next 24 hourly slots for the temperature chart.
+        "hourly": _hourly_next_24h(forecast, current_time, forecast.get("timezone")),
         "notes": notes,
     }
 

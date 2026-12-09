@@ -19,8 +19,9 @@ Score (0-100, weights sum to 1):
 Missing/degenerate data (None names, zero/negative prices) is treated as
 "not a match" rather than crashing: the API validates prices as > 0, but
 the DB columns carry no CHECK constraint, so a zero price must not turn
-GET /api/v1/matches into a 500 (ZeroDivisionError). Reasons describe the
-actual component outcomes, not a fixed list.
+GET /api/v1/matches into a 500 (ZeroDivisionError). Reasons are stable
+codes (translated in the frontend), and describe the actual component
+outcomes, not a fixed list.
 """
 
 _FULL_SLACK_DAYS = 14
@@ -63,24 +64,31 @@ def calculate_match(demand, product):
     location_score = 100 if (product.district or "").lower() == (demand.district or "").lower() else 40
     time_score = _time_score(demand, product)
     score = 0.30 * 100 + 0.25 * quantity_score + 0.20 * location_score + 0.15 * price_score + 0.10 * time_score
-    reasons = ["Product and unit match"]
+    # Reasons are stable CODES, not display strings: the frontend
+    # translates them via the dictionary, so a Bengali UI never shows
+    # English reason text (SQA D10, 4 Dec). Parameterised reasons carry
+    # their numbers; percentages are FLOORED (int) — a 99.6% quantity
+    # score must never render as "100%" next to the word "Partial".
+    reasons = [{"code": "product_unit_match"}]
     if quantity_score >= 100:
-        reasons.append("Full quantity available")
+        reasons.append({"code": "full_quantity"})
     else:
-        reasons.append(f"Partial quantity: {quantity_score:.0f}% of required amount in stock")
+        reasons.append({"code": "partial_quantity",
+                        "pct": int(quantity_score)})
     if price_score >= 100:
-        reasons.append("Price is within buyer budget")
+        reasons.append({"code": "price_within_budget"})
     else:
-        reasons.append(f"Price is above buyer budget (price score {price_score:.0f})")
+        reasons.append({"code": "price_above_budget",
+                        "pct": int(price_score)})
     if location_score == 100:
-        reasons.append("Same district")
+        reasons.append({"code": "same_district"})
     else:
-        reasons.append("Different district")
+        reasons.append({"code": "different_district"})
     if demand.required_date is None or product.available_until is None:
-        reasons.append("No availability-date constraint")
+        reasons.append({"code": "no_date_constraint"})
     else:
         slack = (product.available_until - demand.required_date).days
-        reasons.append(f"Available {slack} day(s) before the required date")
+        reasons.append({"code": "available_before", "days": slack})
     return {
         "score": round(score, 2),
         "quantity_score": round(quantity_score, 2),

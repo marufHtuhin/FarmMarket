@@ -93,12 +93,12 @@ currencies are never mixed.
   stale warning.
 - **Photo grade check** — PyTorch transfer learning (ResNet18/MobileNetV3)
   with a scikit-learn RandomForest baseline; no trained model ships.
-- **Krishi Bondhu assistant** — Google Gemini answering from its own knowledge,
-  like the Gemini app; template fallback from the FarmMarket notes without
+- **Krishi Bondhu assistant** — OpenRouter answering from its own knowledge;
+  template fallback from the FarmMarket notes without
   a key. Replies stream token-by-token (SSE) with a non-stream fallback; admins can run a
   live probe at `POST /api/v1/assistant/test` and check
   `GET /api/v1/assistant/status` for the last error. Farmers can also send a
-  crop photo (`POST /api/v1/assistant/chat-image`) for Gemini vision disease
+  crop photo (`POST /api/v1/assistant/chat-image`) for OpenRouter vision disease
   detection — structured cause/solution/prevention analysis, no key means a
   clear error, never a fabricated diagnosis.
 - **Weather (past / present / future)** — Open-Meteo, no API key needed:
@@ -123,7 +123,7 @@ currencies are never mixed.
 | Backend | Python 3.12 + FastAPI, SQLAlchemy 2 + Alembic |
 | Database | MySQL 8 (SQLite fallback for the quick demo) |
 | Auth | JWT access + refresh-token rotation, Passlib (bcrypt) |
-| AI/ML | Prophet + scikit-learn forecasting; PyTorch + scikit-learn vision; Google Gemini assistant (template fallback, no key needed) |
+| AI/ML | Prophet + scikit-learn forecasting; PyTorch + scikit-learn vision; OpenRouter assistant (template fallback, no key needed) |
 | Logistics | OR-Tools VRP + OSRM (haversine fallback) |
 | Deployment | Render + TiDB Cloud (live), Docker Compose (local), Caddy + VPS (alternative) |
 | API Testing | Postman (86 requests, 15 folders) |
@@ -284,7 +284,7 @@ public demo credentials — change/remove them before deployment.
    badge and the intact hash chain.
 6. **Forecast + assistant** — open Prices for the Dhaka/tomato forecast chart
    (labelled illustrative demo data), then ask Krishi Bondhu a question in
-   Bangla or English (template mode without a Gemini key).
+   Bangla or English (template mode without an OpenRouter key).
 7. **Logistics optimisation** — open Logistics, run an OR-Tools optimisation
    (if installed) and compare it with the heuristic baseline on the map.
 
@@ -324,11 +324,11 @@ Base path: `/api/v1` (health at `/api/health`). Full interactive docs at
 | GET | `/api/v1/forecast?hub=&crop=&horizon=` | Public | Prophet forecast (503 if not installed) |
 | GET | `/api/v1/vision/status` | Public | Vision model availability |
 | POST | `/api/v1/vision/assess` | Farmer | Grade a crop photo |
-| POST | `/api/v1/assistant/chat` | JWT | Krishi Bondhu chat (Gemini or template) |
+| POST | `/api/v1/assistant/chat` | JWT | Krishi Bondhu chat (OpenRouter or template) |
 | POST | `/api/v1/assistant/chat/stream` | JWT | Streaming chat (SSE tokens; template fallback instant) |
-| POST | `/api/v1/assistant/chat-image` | JWT | Crop-photo disease detection via Gemini vision (503 without a key, 502 on Gemini failure — never a fabricated diagnosis) |
-| POST | `/api/v1/assistant/test` | Admin | One tiny live Gemini probe: ok/mode/latency/error (never the key) |
-| GET | `/api/v1/assistant/status` | Admin | Gemini diagnostics: key configured, model, last error (never the key) |
+| POST | `/api/v1/assistant/chat-image` | JWT | Crop-photo disease detection via OpenRouter vision (503 without a key, 502 on OpenRouter failure — never a fabricated diagnosis) |
+| POST | `/api/v1/assistant/test` | Admin | One tiny live OpenRouter probe: ok/mode/latency/error (never the key) |
+| GET | `/api/v1/assistant/status` | Admin | OpenRouter diagnostics: key configured, model, last error (never the key) |
 | GET | `/api/v1/assistant/conversations` | JWT | Chat history |
 | GET | `/api/v1/weather/{hub}` | Public | Open-Meteo past 7d + current + next 7d (no key needed) |
 | POST | `/api/v1/conversations` | Farmer/buyer | Create-or-find a chat with the other party |
@@ -382,9 +382,9 @@ Copy `backend/.env.example` to `backend/.env`. All integrations are optional:
 | `ACCESS_TOKEN_EXPIRE_MINUTES` / `REFRESH_TOKEN_EXPIRE_DAYS` | Token lifetimes |
 | `ASSISTANT_RATE_LIMIT_PER_MIN` | Assistant rate limit (default 10) |
 | `HUB_PROFILE` | `bangladesh` (default) or `sub_saharan` |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | Krishi Bondhu assistant (default chain: gemini-3.8-flash → gemini-3.5-flash-lite) |
-| `GEMINI_TIMEOUT_S` | Gemini call timeout in seconds (default 20, min 5) |
-| `GEMINI_TEST_TIMEOUT_S` | Admin test-probe bound, fixed at 60s in code (not an env var) |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Krishi Bondhu assistant (default chain: google/gemma-4-31b-it:free → google/gemma-4-26b-a4b-it:free) |
+| `OPENROUTER_TIMEOUT_S` | OpenRouter call timeout in seconds (default 20, min 5) |
+| `OPENROUTER_TEST_TIMEOUT_S` | Admin test-probe bound, fixed at 60s in code (not an env var) |
 | `OPENWEATHER_API_KEY` | **Legacy, ignored** — weather now uses keyless Open-Meteo; delete the line if present |
 | `SCHEDULER_ENABLED` | In-app daily price-freshness check (default false; true in production) |
 | `OSRM_BASE_URL` | Road routing (else haversine estimates) |
@@ -434,7 +434,7 @@ logistics system. The short version:
   and not a guarantee of a successful trade.
 - **Image grading:** no trained model ships; the API returns a clear
   "model not trained" status until you train one. No accuracy is claimed.
-- **Assistant:** Gemini answers from its own knowledge, like the Gemini app
+- **Assistant:** OpenRouter answers from its own knowledge
   (stored price rows are still included so price questions use real
   records); without a key, clearly-labelled template answers built from
   the FarmMarket notes. It never invents prices, weather or facts.

@@ -40,8 +40,10 @@ def test_5_char_password_rejected_422(client):
 
 def test_reset_password_accepts_digits_only_6_chars(client):
     register(client, "f@x.t", "farmer")
-    token = client.post("/api/v1/auth/forgot-password",
-                        json={"email": "f@x.t"}).json()["reset_token"]
+    code = client.post("/api/v1/auth/forgot-password",
+                       json={"email": "f@x.t"}).json()["reset_code"]
+    token = client.post("/api/v1/auth/verify-reset-otp",
+                        json={"email": "f@x.t", "otp": code}).json()["reset_token"]
     r = client.post("/api/v1/auth/reset-password",
                     json={"token": token, "new_password": "654321"})
     assert r.status_code == 200

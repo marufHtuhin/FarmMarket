@@ -9,12 +9,16 @@ import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../co
 import { Badge } from "../components/ui/misc";
 
 export function NotificationsPage() {
-  const { t, fmtDateTime } = useLang();
+  const { t, fmtDateTimeLong } = useLang();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [readLocal, setReadLocal] = useState<Set<number>>(new Set());
 
-  const q = useQuery({ queryKey: ["notifications"], queryFn: notificationsApi.list });
+  // v7.21 (live proof, 5 Dec — a fresh notification appeared only after
+  // a manual reload): this page is the one place where staleness is
+  // visible the moment you land on it, so it always refetches on mount
+  // instead of trusting the 30s window the rest of the app uses.
+  const q = useQuery({ queryKey: ["notifications"], queryFn: notificationsApi.list, staleTime: 0 });
 
   const markOne = useMutation({
     mutationFn: (id: number) => notificationsApi.markRead(id).catch(() => null),
@@ -22,7 +26,7 @@ export function NotificationsPage() {
       setReadLocal((prev) => new Set(prev).add(id));
       qc.invalidateQueries({ queryKey: ["notifications"] });
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const markAll = useMutation({
@@ -32,7 +36,7 @@ export function NotificationsPage() {
       qc.invalidateQueries({ queryKey: ["notifications"] });
       toast(t("markAllRead"), "success");
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const items = q.data || [];
@@ -52,7 +56,7 @@ export function NotificationsPage() {
         }
       />
       {q.isLoading && <Spinner label={t("loading")} />}
-      {q.isError && <ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} />}
+      {q.isError && <ErrorState message={apiErrorMessage(q.error, t)} onRetry={() => q.refetch()} />}
       {q.isSuccess && items.length === 0 && (
         <EmptyState icon={<Bell className="h-10 w-10 text-leaf" />} title={t("noNotifications")} />
       )}
@@ -67,8 +71,11 @@ export function NotificationsPage() {
                     {n.title}
                     {!isRead && <Badge tone="marigold">{t("unread")}</Badge>}
                   </p>
-                  <p className="mt-1 text-sm leading-relaxed text-muted">{n.message}</p>
-                  <p className="mt-1 text-xs text-muted">{n.created_at ? fmtDateTime(n.created_at) : ""}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-muted dark:text-nightmuted">{n.message}</p>
+                  {/* Defect 5 (SQA, 5 Dec): the numeric "৪/১২/২০২৬" reads
+                      as M/D/Y to an English eye — the month name makes the
+                      date unambiguous in either language. */}
+                  <p className="mt-1 text-xs text-muted dark:text-paper/80">{n.created_at ? fmtDateTimeLong(n.created_at) : ""}</p>
                 </div>
                 {!isRead && (
                   <Button variant="ghost" size="sm" className="shrink-0" onClick={() => markOne.mutate(n.id)}>

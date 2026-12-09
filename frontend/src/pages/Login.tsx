@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuth, roleHome } from "../contexts/AuthContext";
@@ -7,17 +7,14 @@ import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
 import { loginSchema, type LoginForm } from "../utils/validation";
 import { apiErrorMessage } from "../utils/format";
+import { getAccessToken } from "../services/api";
+import { displayUserName } from "../utils/roles";
 import { Card, Button } from "../components/ui/core";
 import { Field, Input, PasswordInput } from "../components/ui/fields";
 
-export const DEMO_ACCOUNTS = [
-  { labelKey: "demoFarmer", email: "farmer@farmmarket.demo", password: "Demo123!" },
-  { labelKey: "demoBuyer", email: "buyer@farmmarket.demo", password: "Demo123!" },
-];
-
 export function LoginPage() {
   const { t } = useLang();
-  const { login } = useAuth();
+  const { login, user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -29,30 +26,52 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm<LoginForm>({ resolver: zodResolver(loginSchema) });
 
   const onSubmit = async (data: LoginForm) => {
     setSubmitting(true);
+    // Read BEFORE login: AuthContext.login overwrites this key with the
+    // account now signing in, and the comparison needs the PREVIOUS one.
+    const lastEmail = localStorage.getItem("fm_last_email");
     try {
       const user = await login(data.email, data.password);
-      toast(`${t("welcomeBack")}, ${user.name}`, "success");
-      navigate(from || roleHome(user.role), { replace: true });
+      // v7.24: a stored name that IS the role word ("Transporter",
+      // "Admin") must not leak Latin into the toast — the role label
+      // renders instead; real names pass through untouched.
+      toast(`${t("welcomeBack")}, ${displayUserName(user.name, user.role, t)}`, "success");
+      // D13 (SQA, 4 Dec): `from` is honoured only for the SAME user who
+      // was logged in before. A role switch (farmer -> transporter) must
+      // land on the new role's dashboard — transporter login was landing
+      // on /matches because `from` survived the account change.
+      navigate(lastEmail === data.email && from ? from : roleHome(user.role), { replace: true });
     } catch (e) {
-      toast(apiErrorMessage(e), "error");
+      toast(apiErrorMessage(e, t), "error");
     } finally {
       setSubmitting(false);
     }
   };
 
+  // v7.22 (SQA, 5 Dec): a signed-in user visiting /login got the login
+  // form instead of their dashboard. Redirect — there is nothing to
+  // sign in to. (Register keeps its own page: a signed-in user may
+  // still create another account from there.)
+  // The token must be present too: the in-memory user can outlive the
+  // token (session expiry clears the token and lands on /login?expired=1
+  // while the user state is still set) — redirecting on the user alone
+  // would loop /login <-> /dashboard. With no token, the form (with the
+  // session-expired banner) is the right page.
+  if (user && getAccessToken()) {
+    return <Navigate to={roleHome(user.role)} replace />;
+  }
+
   return (
     <div className="mx-auto max-w-md py-8">
       <Card className="p-6 sm:p-8">
-        <h1 className="font-display text-2xl font-extrabold text-forest">{t("loginTitle")}</h1>
-        <p className="mt-1 text-sm text-muted">{t("loginSubtitle")}</p>
+        <h1 className="font-display text-2xl font-extrabold text-forest dark:text-[#EDEBE3]">{t("loginTitle")}</h1>
+        <p className="mt-1 text-sm text-muted dark:text-nightmuted">{t("loginSubtitle")}</p>
         {expired && (
-          <div className="mt-4 rounded-2xl border border-[#f4e4bf] bg-[#fff8e9] px-4 py-3 text-[13px] font-semibold text-[#80632d]">
+          <div className="mt-4 rounded-2xl border border-[#f4e4bf] bg-[#fff8e9] px-4 py-3 text-[13px] font-semibold text-[#80632d] dark:border-[#5c4a1e] dark:bg-[#241c0d] dark:text-[#e8c87a]">
             {t("sessionExpired")}
           </div>
         )}
@@ -73,32 +92,13 @@ export function LoginPage() {
           </Button>
         </form>
         <div className="mt-4 text-center text-sm">
-          <Link to="/forgot-password" className="font-bold text-leaf hover:underline">
+          <Link to="/forgot-password" className="font-bold text-ghorange hover:underline">
             {t("forgotPassword")}
           </Link>
         </div>
-        <div className="mt-6 border-t border-line pt-5">
-          <p className="text-center text-xs font-bold uppercase tracking-wide text-muted">{t("demoAccounts")}</p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            {DEMO_ACCOUNTS.map((d) => (
-              <Button
-                key={d.email}
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setValue("email", d.email);
-                  setValue("password", d.password);
-                }}
-              >
-                {t(d.labelKey)}
-              </Button>
-            ))}
-          </div>
-          <p className="mt-2 text-center font-mono text-[11px] text-muted">Demo123!</p>
-        </div>
-        <p className="mt-6 text-center text-sm text-muted">
+        <p className="mt-6 text-center text-sm text-muted dark:text-nightmuted">
           {t("newHere")}{" "}
-          <Link to="/register" className="font-bold text-leaf hover:underline">
+          <Link to="/register" className="font-bold text-ghorange hover:underline">
             {t("registerLink")}
           </Link>
         </p>

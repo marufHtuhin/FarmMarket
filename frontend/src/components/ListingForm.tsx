@@ -4,10 +4,12 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ImagePlus, X } from "lucide-react";
 import { farmsApi, forecastApi, metaApi, productsApi, type Product, type ProductIn } from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
+import { useCategories } from "../hooks/useCategories";
 import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
 import { listingSchema, type ListingForm as ListingFormValues } from "../utils/validation";
-import { apiErrorMessage, apiStatus } from "../utils/format";
+import { apiErrorMessage, apiStatus, unitLabel } from "../utils/format";
 import { Button } from "../components/ui/core";
 import { Field, Input, Select, Textarea } from "../components/ui/fields";
 
@@ -24,9 +26,15 @@ export function ListingForm({
   product?: Product | null;
   onDone: () => void;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { toast } = useToast();
+  const { user } = useAuth();
   const qc = useQueryClient();
+  // v7.31: an unverified farmer cannot post at all (the backend 403s
+  // too — this banner is the early, human-readable version of the
+  // same gate). Only an explicit false blocks; an undefined flag
+  // (older session) leaves the form usable and the backend decides.
+  const blockedUnverified = user?.role === "farmer" && user.is_verified === false;
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
@@ -34,6 +42,7 @@ export function ListingForm({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const cropsQ = useQuery({ queryKey: ["crops"], queryFn: metaApi.crops, retry: false });
+  const catsQ = useCategories();
   const hubsQ = useQuery({
     queryKey: ["forecast-hubs"],
     queryFn: forecastApi.hubs,
@@ -67,6 +76,7 @@ export function ListingForm({
           available_until: product.available_until || "",
           description: product.description || "",
           image_url: product.image_url || "",
+          category_id: product.category_id ?? undefined,
         }
       : { unit: "kg" },
   });
@@ -94,14 +104,23 @@ export function ListingForm({
         description: values.description || "",
         image_url: values.image_url || "",
         farm_id: values.farm_id || undefined,
+        category_id: values.category_id || undefined,
       };
       let id: number;
+      let pending = false;
+      let resubmitted = false;
       if (product) {
-        await productsApi.update(product.id, payload);
+        const res = await productsApi.update(product.id, payload);
         id = product.id;
+        // v7.31: saving a rejected/restricted post re-submits it for
+        // review — the backend says so in `resubmitted`.
+        resubmitted = res.resubmitted === true;
       } else {
         const res = await productsApi.create(payload);
         id = res.id;
+        // v7.31: a new post starts "pending" — it is NOT live yet, so
+        // the success toast must not claim it was published.
+        pending = res.status === "pending";
       }
       if (files.length > 0) {
         try {
@@ -111,20 +130,24 @@ export function ListingForm({
           if (apiStatus(e) === 404) {
             toast(t("errorGeneric"), "error");
           } else {
-            toast(apiErrorMessage(e), "error");
+            toast(apiErrorMessage(e, t), "error");
           }
         } finally {
           setUploadPct(null);
         }
       }
-      return id;
+      return { id, pending, resubmitted };
     },
-    onSuccess: () => {
-      toast(t(product ? "listingUpdated" : "listingCreated"), "success");
+    onSuccess: ({ pending, resubmitted }) => {
+      toast(
+        t(resubmitted ? "listingResubmitted" : pending ? "listingPendingReview" : product ? "listingUpdated" : "listingCreated"),
+        "success",
+      );
       qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["my-products"] });
       onDone();
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const onFiles = (list: FileList | null) => {
@@ -160,6 +183,14 @@ export function ListingForm({
 
   return (
     <form className="space-y-4" onSubmit={handleSubmit((v) => mutation.mutate(v))} noValidate>
+      {/* v7.31: unverified farmers cannot post — the backend 403s the
+          create, but this banner explains it before they fill the form. */}
+      {blockedUnverified && !product && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+          <p className="font-bold text-amber-800 dark:text-amber-200">{t("notVerifiedToPost")}</p>
+          <p className="mt-0.5 text-amber-700 dark:text-amber-300/90">{t("notVerifiedToPostHint")}</p>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("selectCrop")} required error={err(errors.name?.message)}>
           {customCrop ? (
@@ -204,6 +235,21 @@ export function ListingForm({
             ))}
           </Select>
         </Field>
+        {/* v7.29: live category list (admin-managed). Empty = auto —
+            the listing falls back to the name-based bucket. */}
+        <Field label={t("productCategory")}>
+          <Select
+            defaultValue={product?.category_id ? String(product.category_id) : ""}
+            onChange={(e) => setValue("category_id", e.target.value ? Number(e.target.value) : undefined)}
+          >
+            <option value="">{t("categoryAuto")}</option>
+            {(catsQ.data || []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label={t("quantity")} required error={err(errors.quantity?.message)}>
@@ -211,10 +257,10 @@ export function ListingForm({
         </Field>
         <Field label={t("unit")} required>
           <Select {...register("unit")}>
-            <option value="kg">kg</option>
-            <option value="quintal">quintal</option>
-            <option value="ton">ton</option>
-            <option value="piece">piece</option>
+            <option value="kg">{unitLabel("kg", lang)}</option>
+            <option value="quintal">{unitLabel("quintal", lang)}</option>
+            <option value="ton">{unitLabel("ton", lang)}</option>
+            <option value="piece">{unitLabel("piece", lang)}</option>
           </Select>
         </Field>
         <Field label={t("price")} required error={err(errors.price_per_unit?.message)}>
@@ -240,7 +286,7 @@ export function ListingForm({
       </Field>
 
       <div>
-        <p className="mb-1.5 block text-[13px] font-bold text-ink">{t("uploadImages")}</p>
+        <p className="mb-1.5 block text-[13px] font-bold text-ink dark:text-paper">{t("uploadImages")}</p>
         <input
           ref={fileRef}
           type="file"
@@ -252,7 +298,7 @@ export function ListingForm({
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line bg-white px-4 py-6 text-sm font-bold text-muted hover:border-leaf hover:text-forest"
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line bg-white px-4 py-6 text-sm font-bold text-muted hover:border-leaf hover:text-forest dark:border-nightline dark:bg-nightcard dark:text-nightmuted dark:hover:text-paper"
         >
           <ImagePlus className="h-5 w-5" /> {t("uploadImages")} ({files.length}/{MAX_IMAGES})
         </button>
@@ -278,8 +324,8 @@ export function ListingForm({
             <div className="h-2 overflow-hidden rounded-full bg-cream">
               <div className="h-full bg-leaf transition-all" style={{ width: `${uploadPct}%` }} />
             </div>
-            <p className="mt-1 text-xs font-semibold text-muted">
-              {t("uploadProgress")}: {uploadPct}%
+            <p className="mt-1 text-xs font-semibold text-muted dark:text-nightmuted">
+              {t("uploadProgress")}:{" "}{uploadPct}%
             </p>
           </div>
         )}
@@ -289,7 +335,7 @@ export function ListingForm({
         <Button variant="ghost" onClick={onDone}>
           {t("cancel")}
         </Button>
-        <Button type="submit" loading={mutation.isPending}>
+        <Button type="submit" loading={mutation.isPending} disabled={blockedUnverified && !product}>
           {product ? t("save") : t("publishProduct")}
         </Button>
       </div>

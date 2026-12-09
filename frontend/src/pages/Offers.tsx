@@ -32,7 +32,7 @@ export function OffersPage() {
       );
       qc.invalidateQueries({ queryKey: ["offers"] });
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const offers = q.data || [];
@@ -68,7 +68,7 @@ export function OffersPage() {
         ))}
       </div>
       {q.isLoading && <Spinner label={t("loading")} />}
-      {q.isError && <ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} />}
+      {q.isError && <ErrorState message={apiErrorMessage(q.error, t)} onRetry={() => q.refetch()} />}
       {q.isSuccess && visible.length === 0 && (
         <EmptyState icon={<Handshake className="h-10 w-10 text-leaf" />} title={t("noOffers")} />
       )}
@@ -77,22 +77,23 @@ export function OffersPage() {
           {visible.map((o) => (
             <Card key={o.id} className="p-5">
               <div className="flex items-start justify-between gap-2">
-                <span className="text-xs text-muted">
-                  {t("offerFor")} <b className="text-ink">{o.product_name || `#${o.product_id}`}</b>
+                <span className="text-xs text-muted dark:text-nightmuted">
+                  {t("offerFor")}{" "}<b className="text-ink dark:text-paper">{o.product_name || `#${o.product_id}`}</b>
                 </span>
                 <StatusBadge status={o.status} label={t(o.status)} />
               </div>
-              <Link to={`/marketplace/${o.product_id}`} className="mt-2 block font-display text-xl font-extrabold hover:text-leaf">
+              <Link to={`/marketplace/${o.product_id}`} className="mt-2 block font-display text-xl font-extrabold hover:text-ghorange">
                 {o.product_name || `Product #${o.product_id}`}
               </Link>
-              <p className="mt-1 text-xs text-muted">
-                {t("offeredBy")}: {o.buyer_name || `#${o.buyer_id}`} · {o.created_at ? fmtDateTime(o.created_at) : ""}
+              <p className="mt-1 text-xs text-muted dark:text-nightmuted">
+                {t("offeredBy")}:{" "}{o.buyer_name || `#${o.buyer_id}`} ·{" "}
+                <span className="dark:text-paper/80">{o.created_at ? fmtDateTime(o.created_at) : ""}</span>
               </p>
               <p className="mt-3 text-sm">
-                {t("quantityLabel")}: <b>{fmtNum(o.quantity)}</b>
+                {t("quantityLabel")}:{" "}<b>{fmtNum(o.quantity)}</b>
               </p>
-              <p className="mt-1 font-display text-2xl font-extrabold text-leaf">৳{fmtNum(o.offered_price)}</p>
-              {o.message && <p className="mt-2 text-[13px] leading-relaxed text-muted">{o.message}</p>}
+              <p className="mt-1 font-display text-2xl font-extrabold text-ghorange">৳{fmtNum(o.offered_price)}</p>
+              {o.message && <p className="mt-2 text-[13px] leading-relaxed text-muted dark:text-nightmuted">{o.message}</p>}
               {((user?.role === "farmer" && o.buyer_id) || (user?.role === "buyer" && o.farmer_id)) && (
                 <div className="mt-3">
                   <MessageButton

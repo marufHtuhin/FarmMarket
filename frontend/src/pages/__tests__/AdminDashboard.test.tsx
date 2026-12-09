@@ -42,7 +42,19 @@ describe("Admin dashboard (19 Nov 2026 live QA)", () => {
     expect(screen.getByText("16")).toBeInTheDocument();
     expect(screen.getByText("10")).toBeInTheDocument();
     expect(screen.getByText("৳20,400")).toBeInTheDocument();
-    expect(screen.getByText(/farmer: 7/)).toBeInTheDocument();
+    // N6 (SQA, 4 Dec): role chips go through the dictionary — the raw
+    // lowercase code ("farmer") never renders, even in English mode.
+    expect(screen.getByText(/Farmer: 7/)).toBeInTheDocument();
+  });
+
+  it("shows Bangla role chips in Bangla mode (N6)", async () => {
+    localStorage.setItem("fm_lang", "bn");
+    vi.mocked(adminApi.stats).mockResolvedValue(STATS);
+    renderWithProviders(<AdminDashboardPage />);
+    expect(await screen.findByText("মোট ব্যবহারকারী")).toBeInTheDocument();
+    expect(screen.getByText(/কৃষক: ৭/)).toBeInTheDocument();
+    expect(screen.getByText(/ক্রেতা: ৩/)).toBeInTheDocument();
+    expect(screen.queryByText(/farmer: 7/)).not.toBeInTheDocument();
   });
 
   it("renders the recent activity feed, newest first", async () => {
@@ -71,5 +83,19 @@ describe("Admin dashboard (19 Nov 2026 live QA)", () => {
     renderWithProviders(<AdminDashboardPage />);
     expect(await screen.findByText("Recent activity")).toBeInTheDocument();
     expect(screen.getByText("No recent activity yet.")).toBeInTheDocument();
+  });
+});
+
+describe("Admin dashboard counts (v7.15 SQA D11)", () => {
+  it("count stats carry the Bangla classifier টি so ৫ can never read as ৳", async () => {
+    localStorage.setItem("fm_lang", "bn");
+    vi.mocked(adminApi.stats).mockResolvedValue({ ...STATS, total_orders: 5 });
+    renderWithProviders(<AdminDashboardPage />);
+    expect(await screen.findByText("মোট ব্যবহারকারী")).toBeInTheDocument();
+    expect(screen.getByText("১৬টি")).toBeInTheDocument();
+    expect(screen.getByText("১০টি")).toBeInTheDocument();
+    expect(screen.getByText("৫টি")).toBeInTheDocument();
+    // Revenue keeps its ৳ prefix and gets no টি.
+    expect(screen.getByText("৳২০,৪০০")).toBeInTheDocument();
   });
 });

@@ -89,10 +89,15 @@ def test_upsert_is_idempotent(db):
     assert prices.upsert_prices(db, rows)["inserted"] == 0
 
 
-def test_five_bangladesh_hubs_by_default(monkeypatch):
+def test_eight_bangladesh_hubs_by_default(monkeypatch):
+    """v7.26: all eight divisions — Barishal, Rangpur and Mymensingh
+    joined the five the weather page already had."""
     monkeypatch.delenv("HUB_PROFILE", raising=False)
     assert hub_profile() == "bangladesh"
-    assert [h.id for h in active_hubs()] == ["dhaka", "chattogram", "rajshahi", "khulna", "sylhet"]
+    assert [h.id for h in active_hubs()] == [
+        "dhaka", "chattogram", "khulna", "rajshahi",
+        "barishal", "sylhet", "rangpur", "mymensingh",
+    ]
 
 
 def test_subsaharan_hubs_selectable_via_env(monkeypatch):

@@ -38,11 +38,11 @@ describe("PriceLabelBadge", () => {
   });
   it("shows DEMO for a demo price", () => {
     renderWithProviders(<PriceLabelBadge label="demo" />);
-    expect(screen.getByText("DEMO")).toBeInTheDocument();
+    expect(screen.getByText("ILLUSTRATIVE")).toBeInTheDocument();
   });
   it("falls back to DEMO when the label is missing — never claims REAL", () => {
     renderWithProviders(<PriceLabelBadge label={undefined} />);
-    expect(screen.getByText("DEMO")).toBeInTheDocument();
+    expect(screen.getByText("ILLUSTRATIVE")).toBeInTheDocument();
   });
 });
 
@@ -71,13 +71,13 @@ describe("PriceProvenance", () => {
         observedOn="2026-11-15"
       />
     );
-    expect(screen.getByText(/Market day: 11\/15\/2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Market day: November 15, 2026/)).toBeInTheDocument();
     expect(screen.getByText(/Entered:/)).toBeInTheDocument();
     expect(screen.queryByText(/Updated/)).not.toBeInTheDocument();
   });
   it("shows only the market day when the entry time is missing", () => {
     renderWithProviders(<PriceProvenance source={null} updatedAt={null} observedOn="2026-11-15" />);
-    expect(screen.getByText(/Market day: 11\/15\/2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Market day: November 15, 2026/)).toBeInTheDocument();
     expect(screen.queryByText(/Entered/)).not.toBeInTheDocument();
   });
   it("renders nothing when there is no provenance at all", () => {

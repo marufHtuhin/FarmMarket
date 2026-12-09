@@ -191,10 +191,10 @@ def test_reset_email_uses_sendgrid(monkeypatch, http_mock):
     _set_sendgrid(monkeypatch, SMTP_USER="user@example.com")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://app.example.com")
     _, client, _ = http_mock
-    assert mailer.send_password_reset_email("u@x.t", "tok123") is True
+    assert mailer.send_password_reset_otp_email("u@x.t", "123456") is True
     payload = client.post.call_args[1]["json"]
-    link = "https://app.example.com/reset-password?token=tok123"
-    assert link in payload["content"][0]["value"]
+    assert "123456" in payload["content"][0]["value"]
+    assert "reset-password?token=" not in payload["content"][0]["value"]
     assert "reset" in payload["personalizations"][0]["subject"].lower()
 
 

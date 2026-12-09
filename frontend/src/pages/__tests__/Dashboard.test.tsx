@@ -48,7 +48,7 @@ const BUYER_DASH: DashboardData = {
   total_orders: 1,
   open_demands: 4,
   total_spent: 20400,
-  recent_orders: 1,
+  delivered_orders: 1,
 };
 
 const ORDERS: Order[] = [

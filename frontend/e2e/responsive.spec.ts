@@ -80,21 +80,17 @@ const PAGES: PageDef[] = [
   { name: "Prices", path: "/prices", role: "public" },
   { name: "Weather", path: "/weather", role: "public" },
   { name: "About", path: "/about", role: "public" },
-  { name: "Verify (unknown batch)", path: "/verify/FM-000000000000", role: "public" },
   { name: "Not found", path: "/no-such-route-xyz", role: "public" },
   // Farmer
   { name: "Dashboard (farmer)", path: "/dashboard", role: "farmer" },
   { name: "Farms", path: "/farms", role: "farmer" },
   { name: "New listing", path: "/listings/new", role: "farmer" },
   { name: "My listings", path: "/listings/mine", role: "farmer" },
-  { name: "Quality check", path: "/quality", role: "farmer" },
   { name: "Matches (farmer)", path: "/matches", role: "farmer" },
   { name: "Offers (farmer)", path: "/offers", role: "farmer" },
   { name: "Messages (farmer)", path: "/messages", role: "farmer" },
   { name: "Orders (farmer)", path: "/orders", role: "farmer" },
   { name: "Assistant", path: "/assistant", role: "farmer" },
-  { name: "Logistics (farmer)", path: "/logistics", role: "farmer" },
-  { name: "Batches", path: "/batches", role: "farmer" },
   { name: "Notifications (farmer)", path: "/notifications", role: "farmer" },
   { name: "Profile (farmer)", path: "/profile", role: "farmer" },
   // Buyer
@@ -106,7 +102,6 @@ const PAGES: PageDef[] = [
   { name: "Dashboard (transporter)", path: "/dashboard", role: "transporter" },
   { name: "Deliveries", path: "/deliveries", role: "transporter" },
   { name: "Vehicles", path: "/vehicles", role: "transporter" },
-  { name: "Logistics (transporter)", path: "/logistics", role: "transporter" },
   // Admin
   { name: "Admin dashboard", path: "/admin", role: "admin" },
   { name: "Admin users", path: "/admin/users", role: "admin" },
@@ -657,17 +652,24 @@ test.describe("interactions @ 390px", () => {
     await expect(page.locator("h1")).toBeVisible();
   });
 
-  test("listing detail (buyer): order + offer modals open and close", async ({ page }) => {
+  test("listing detail (buyer): buy-now opens cart checkout; offer modal opens and closes", async ({ page }) => {
     await loginAs(page, "buyer");
     await page.goto(`/marketplace/${LISTING_ID}`);
     await expect(page.locator("h1")).toBeVisible();
-    await page.getByRole("button", { name: /Order now/ }).click();
+    // Single-item purchase goes through the cart: Buy Now adds the item and
+    // opens cart checkout in the drawer dialog (the old single-item order
+    // modal was removed — the cart checkout fully replaces it).
+    await page.getByRole("button", { name: /Buy Now/ }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await page.getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByRole("dialog")).toContainText(/Checkout/);
+    // Two "Close" buttons exist: the backdrop (first, covered by the panel)
+    // and the X in the drawer header (last) — click the visible one.
+    await page.getByRole("button", { name: "Close" }).last().click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: /Make an offer/ }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await page.keyboard.press("Escape");
+    // The shared Modal has no Escape/backdrop close — only its X button.
+    await page.getByRole("button", { name: "Close" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
@@ -679,21 +681,40 @@ test.describe("interactions @ 390px", () => {
     await expect(page.getByLabel("Type your message…")).toBeVisible();
   });
 
-  test("bottom nav: all five items navigate (farmer)", async ({ page }) => {
+  test("bottom nav: app items navigate, shop items open the public layout (farmer)", async ({ page }) => {
     await loginAs(page, "farmer");
     await page.goto("/dashboard");
     const nav = page.locator("nav.fixed.bottom-0");
     await expect(nav).toBeVisible();
+    // App pages keep the bottom nav, so these can be clicked in sequence.
     for (const [name, url] of [
-      ["Market", /\/marketplace/],
       ["Matches", /\/matches/],
-      ["Prices", /\/prices/],
       ["Orders", /\/orders/],
-      ["Menu", /\/profile/],
     ] as const) {
       await nav.getByRole("link", { name: new RegExp(name, "i") }).click();
       await expect(page).toHaveURL(url);
+      await expect(nav).toBeVisible();
     }
+    // The fifth item is a button (not a link): it opens the app drawer.
+    await nav.getByRole("button", { name: /Menu/i }).click();
+    await expect(page.getByRole("dialog", { name: "FarmMarket" })).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "FarmMarket" })).toHaveCount(0);
+    // Market and Prices are public shopping pages (PublicLayout): they
+    // navigate away from the app shell, so the bottom nav is gone there —
+    // and the dark app sidebar must not appear either.
+    await page.goto("/dashboard");
+    await nav.getByRole("link", { name: "Marketplace", exact: true }).click();
+    await expect(page).toHaveURL(/\/marketplace/);
+    await expect(page.locator("nav.fixed.bottom-0")).toHaveCount(0);
+    // aside.fixed is the dark app sidebar; the marketplace filter panel is
+    // a plain <aside> inside <main> and is supposed to be there.
+    await expect(page.locator("aside.fixed")).toHaveCount(0);
+    await page.goto("/dashboard");
+    await nav.getByRole("link", { name: "Market prices", exact: true }).click();
+    await expect(page).toHaveURL(/\/prices/);
+    await expect(page.locator("nav.fixed.bottom-0")).toHaveCount(0);
+    await expect(page.locator("aside.fixed")).toHaveCount(0);
   });
 
   test("mobile drawer: hamburger opens menu, link navigates", async ({ page }) => {
@@ -701,8 +722,8 @@ test.describe("interactions @ 390px", () => {
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Open menu" }).click();
     await expect(page.getByRole("dialog", { name: "FarmMarket" })).toBeVisible();
-    await page.getByRole("dialog").getByRole("link", { name: /Quality/ }).click();
-    await expect(page).toHaveURL(/\/quality/);
+    await page.getByRole("dialog").getByRole("link", { name: /Weather/ }).click();
+    await expect(page).toHaveURL(/\/weather/);
   });
 
   test("user menu: opens, Profile link works", async ({ page }) => {
@@ -760,16 +781,6 @@ test.describe("interactions @ 390px", () => {
     await page.getByLabel("Type your question…").fill("How do I store tomatoes?");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByText(/tomato/i).last()).toBeVisible({ timeout: 30_000 });
-  });
-
-  test("quality: upload + assess reports the model state (farmer)", async ({ page }) => {
-    await loginAs(page, "farmer");
-    await page.goto("/quality");
-    await expect(page.getByText("Crop quality check")).toBeVisible();
-    await page.locator('input[type="file"]').nth(1).setInputFiles("e2e/fixtures/tomato.jpg");
-    await page.getByLabel(/Crop/).fill("tomato");
-    await page.getByRole("button", { name: "Assess photo" }).click();
-    await expect(page.getByText(/Vision model is not trained yet/)).toBeVisible();
   });
 
   test("admin: price entry form submits (admin)", async ({ page }) => {

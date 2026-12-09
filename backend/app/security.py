@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 from .config import utcnow
@@ -71,3 +71,21 @@ def require_role(*roles):
             raise HTTPException(403, "You do not have permission")
         return user
     return checker
+
+
+_optional_bearer = HTTPBearer(auto_error=False)
+
+
+def get_optional_user(credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+                      db: Session = Depends(get_db)):
+    """Best-effort auth for public endpoints (e.g. guest track lookup):
+    returns the signed-in user when a valid Bearer token is present, else
+    None. Never raises — a missing or invalid token just means "guest",
+    so the endpoint keeps its public behaviour for unauthenticated calls."""
+    if not credentials:
+        return None
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        return db.query(User).filter(User.id == int(payload.get("sub"))).first()
+    except (JWTError, TypeError, ValueError):
+        return None

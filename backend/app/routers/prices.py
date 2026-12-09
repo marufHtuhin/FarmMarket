@@ -8,6 +8,13 @@ another verified source) and records it here. Every stored price carries
 source="manual", the market day, an entry timestamp and the optional note —
 and every price the API returns carries its source, timestamps, a REAL/DEMO
 label and a staleness flag.
+
+v7.26: the PUBLIC prices page no longer reads the stored (synthetic/demo)
+series at all — it reads the live Programming Hero BazarDor open API via
+GET /prices/bazardor below (server-side fetch, 1h cache, 503 + honest
+"unavailable" state when the upstream is down). The manual-entry endpoints
+stay: admin-entered prices remain an admin feature, but they never feed
+the public page as if they were live market rates.
 """
 from datetime import date, datetime, timezone
 
@@ -20,6 +27,8 @@ from ..database import get_db
 from ..security import require_role
 from ..services.audit import log_audit
 from ..services import price_labels as PL
+from ..services import bazardor
+from ..services import dordekha
 
 router = APIRouter(prefix="/api/v1/prices", tags=["prices"])
 admin = require_role("admin")
@@ -165,3 +174,46 @@ def latest_prices(hub: str | None = None, crop: str | None = None,
         out.append(observation_out(o))
     return {"prices": out, "count": len(out),
             "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+@router.get("/bazardor")
+def bazardor_prices():
+    """Live market prices from the Programming Hero BazarDor open API
+    (v7.26): the single source for the public prices page. Server-side
+    fetch with a 1h cache (see services/bazardor.py). The upstream has no
+    date field, so fetched_at — the server fetch time — is the data date.
+
+    503 when the upstream is unreachable or its payload fails validation:
+    the UI shows the honest "live price load hoyni" state instead of any
+    stored / synthetic number presented as a real price.
+    """
+    data = bazardor.get_prices()
+    if data is None:
+        raise HTTPException(503, "live-price-unavailable")
+    return data
+
+
+@router.get("/dordekha")
+def dordekha_prices(district: str = Query(...)):
+    """Division prices from Dordekha (v7.27): the official DAM daily
+    prices for one capital district, as a fixed basket of common
+    commodities (see services/dordekha.py). The prices page calls this
+    for every division except Dhaka, which keeps the BazarDor table.
+
+    `district` is the English district name (e.g. "Chattogram") — only
+    the seven non-Dhaka division capitals are accepted; anything else
+    is a 400. 503 when Dordekha is unreachable or its payload fails
+    validation: the UI shows the honest "live price load hoyni" state
+    instead of any invented / interpolated division price. The snapshot
+    date and each row's own price_date are returned exactly as the API
+    reports them — the data lags, so the page never pretends the
+    numbers are today's.
+    """
+    key = (district or "").strip().lower()
+    division = dordekha.DISTRICT_TO_DIVISION.get(key)
+    if division is None:
+        raise HTTPException(400, "unknown-district")
+    data = dordekha.get_district_prices(dordekha.DIVISION_DISTRICTS[division])
+    if data is None:
+        raise HTTPException(503, "live-price-unavailable")
+    return data

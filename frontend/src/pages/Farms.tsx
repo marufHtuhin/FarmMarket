@@ -6,6 +6,7 @@ import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
 import { apiErrorMessage, isNotFound } from "../utils/format";
 import { FALLBACK_COUNTRIES } from "../utils/geo";
+import { districtName, farmDisplayName, upazilaName } from "../utils/crops";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui/core";
 import { Modal } from "../components/ui/misc";
 import { Field, Input, Select } from "../components/ui/fields";
@@ -31,7 +32,7 @@ function FarmForm({ farm, onClose }: { farm?: Farm | null; onClose: () => void }
       qc.invalidateQueries({ queryKey: ["farms"] });
       onClose();
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   const set = (k: keyof FarmIn, v: string | number | undefined) => setForm((f) => ({ ...f, [k]: v }));
@@ -70,7 +71,7 @@ function FarmForm({ farm, onClose }: { farm?: Farm | null; onClose: () => void }
           <Select value={form.country_code || "BD"} onChange={(e) => set("country_code", e.target.value)}>
             {countries.map((c) => (
               <option key={c.code} value={c.code}>
-                {c.name}
+                {c.code === "BD" ? t("countryBangladesh") : c.name}
               </option>
             ))}
           </Select>
@@ -89,7 +90,7 @@ function FarmForm({ farm, onClose }: { farm?: Farm | null; onClose: () => void }
 }
 
 export function FarmsPage() {
-  const { t, fmtNum } = useLang();
+  const { t, lang, fmtNum } = useLang();
   const { toast } = useToast();
   const qc = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
@@ -105,7 +106,7 @@ export function FarmsPage() {
       qc.invalidateQueries({ queryKey: ["farms"] });
       setDeleting(null);
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
   return (
@@ -127,7 +128,7 @@ export function FarmsPage() {
       {q.isLoading && <Spinner label={t("loading")} />}
       {q.isError && (
         <ErrorState
-          message={isNotFound(q.error) ? t("errorGeneric") : apiErrorMessage(q.error)}
+          message={isNotFound(q.error) ? t("errorGeneric") : apiErrorMessage(q.error, t)}
           onRetry={() => q.refetch()}
         />
       )}
@@ -163,7 +164,7 @@ export function FarmsPage() {
                       setEditing(f);
                       setFormOpen(true);
                     }}
-                    className="rounded-full p-2 text-muted hover:bg-cream hover:text-ink"
+                    className="rounded-full p-2 text-muted hover:bg-cream hover:text-ink dark:text-nightmuted dark:hover:bg-white/10 dark:hover:text-paper"
                   >
                     <Pencil className="h-4 w-4" />
                   </button>
@@ -171,21 +172,23 @@ export function FarmsPage() {
                     type="button"
                     aria-label={t("delete")}
                     onClick={() => setDeleting(f)}
-                    className="rounded-full p-2 text-muted hover:bg-cream hover:text-red-700"
+                    className="rounded-full p-2 text-muted hover:bg-cream hover:text-red-700 dark:text-nightmuted dark:hover:bg-white/10 dark:hover:text-red-300"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>
-              <h3 className="mt-3 font-display text-lg font-extrabold text-forest">{f.name}</h3>
-              <p className="mt-1 text-sm text-muted">
-                {f.district}
-                {f.upazila ? `, ${f.upazila}` : ""}
-                {f.country_code ? ` · ${f.country_code}` : ""}
+              <h3 className="mt-3 font-display text-lg font-extrabold text-forest dark:text-paper">{farmDisplayName(f, lang)}</h3>
+              {/* ND-2 (SQA, 4 Dec): "Gazipur, Gazipur Sadar · BD" rendered
+                  the raw district and the raw country code. */}
+              <p className="mt-1 text-sm text-muted dark:text-nightmuted">
+                {districtName(f.district, lang)}
+                {f.upazila ? `, ${upazilaName(f.upazila, lang)}` : ""}
+                {f.country_code ? ` · ${f.country_code === "BD" ? t("countryBangladesh") : f.country_code}` : ""}
               </p>
               {f.area_acres !== null && f.area_acres !== undefined && (
                 <p className="mt-2 text-sm">
-                  {t("areaAcres")}: <b>{fmtNum(f.area_acres)}</b>
+                  {t("areaAcres")}:{" "}<b>{fmtNum(f.area_acres)}</b>
                 </p>
               )}
             </Card>
@@ -200,8 +203,8 @@ export function FarmsPage() {
         <FarmForm farm={editing} onClose={() => setFormOpen(false)} />
       </Modal>
       <Modal open={!!deleting} onClose={() => setDeleting(null)} title={t("delete")}>
-        <p className="text-sm text-muted">{t("deleteFarmConfirm")}</p>
-        <p className="mt-2 font-bold">{deleting?.name}</p>
+        <p className="text-sm text-muted dark:text-nightmuted">{t("deleteFarmConfirm")}</p>
+        <p className="mt-2 font-bold">{deleting ? farmDisplayName(deleting, lang) : ""}</p>
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setDeleting(null)}>
             {t("cancel")}

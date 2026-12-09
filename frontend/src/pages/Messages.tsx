@@ -7,8 +7,10 @@ import type { ChatConversation } from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
 import { useLang } from "../i18n/LanguageContext";
 import { useToast } from "../contexts/ToastContext";
-import { apiErrorMessage } from "../utils/format";
-import { Button, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui/core";
+import { apiErrorMessage, isNotFound } from "../utils/format";
+import { displayName, districtName } from "../utils/crops";
+import { displayUserName } from "../utils/roles";
+import { Button, LinkButton, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui/core";
 
 function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
@@ -20,29 +22,43 @@ function UnreadBadge({ count }: { count: number }) {
 }
 
 function ConversationRow({ conv }: { conv: ChatConversation }) {
-  const { t, fmtDateTime } = useLang();
+  const { t, lang, fmtNum, fmtDateTime } = useLang();
   const last = conv.last_message;
+  // v7.23: a stored name that IS the role word ("Transporter") renders
+  // as the Bangla role label, not Latin, in the inbox row too.
+  const otherName = displayUserName(conv.other.name, conv.other.role, t);
   return (
     <Link
       to={`/messages/${conv.id}`}
-      className="flex items-center gap-3 rounded-3xl border border-line bg-white px-4 py-3.5 shadow-card transition hover:border-leaf"
+      className="flex items-center gap-3 rounded-3xl border border-line bg-white px-4 py-3.5 shadow-card transition hover:border-leaf dark:border-nightline dark:bg-nightcard dark:shadow-none"
     >
       <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-leaf text-base font-extrabold text-white">
-        {conv.other.name.charAt(0).toUpperCase()}
+        {otherName.charAt(0).toUpperCase()}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
-          <b className="truncate text-[15px] text-ink">{conv.other.name}</b>
+          <b className="truncate text-[15px] text-ink dark:text-paper">{otherName}</b>
           {last?.created_at && (
-            <span className="shrink-0 text-xs text-muted">{fmtDateTime(last.created_at)}</span>
+            <span className="shrink-0 text-xs text-muted dark:text-paper/80">{fmtDateTime(last.created_at)}</span>
           )}
         </span>
-        <span className="block truncate text-xs text-muted">
+        <span className="block truncate text-xs text-muted dark:text-nightmuted">
           {t(`role${conv.other.role[0].toUpperCase()}${conv.other.role.slice(1)}`)}
-          {conv.other.district ? ` · ${conv.other.district}` : ""}
-          {conv.listing_name ? ` · ${t("conversationAbout")} ${conv.listing_name}` : ""}
+          {conv.other.district ? ` · ${districtName(conv.other.district, lang)}` : ""}
+          {conv.listing_name ? ` · ${t("conversationAbout")} ${displayName(conv.listing_name, lang)}` : ""}
+          {conv.order_id && conv.order_product_name
+            ? ` · ${t("tr_orderId")} #${fmtNum(conv.order_id, 0)} · ${displayName(conv.order_product_name, lang)}`
+            : ""}
         </span>
-        {last && <span className="mt-0.5 block truncate text-sm text-[#4c5f52]">{last.body}</span>}
+        {/* v7.21 (SQA, 5 Dec): empty threads ARE listed again, so a
+            thread opened from a product page is findable after navigating
+            away. With no message yet there is no preview — say so
+            explicitly instead of leaving the row bare. */}
+        {last ? (
+          <span className="mt-0.5 block truncate text-sm text-[#4c5f52]">{last.body}</span>
+        ) : (
+          <span className="mt-0.5 block truncate text-sm italic text-muted dark:text-nightmuted">{t("noMessagesYet")}</span>
+        )}
       </span>
       <UnreadBadge count={conv.unread_count} />
     </Link>
@@ -50,7 +66,7 @@ function ConversationRow({ conv }: { conv: ChatConversation }) {
 }
 
 function ThreadView({ convId }: { convId: number }) {
-  const { t, fmtDateTime } = useLang();
+  const { t, lang, fmtNum, fmtDateTime } = useLang();
   const { user } = useAuth();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -58,8 +74,13 @@ function ThreadView({ convId }: { convId: number }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const markedUpTo = useRef(0);
 
-  const convsQ = useQuery({ queryKey: ["conversations"], queryFn: conversationsApi.list, retry: false });
-  const conv = (convsQ.data || []).find((c) => c.id === convId);
+  const convQ = useQuery({ queryKey: ["conversations", convId], queryFn: () => conversationsApi.get(convId), retry: false });
+  // v7.20 (SQA, 5 Dec — CRITICAL): the thread used to resolve its
+  // conversation from the inbox list, but the list hides empty threads
+  // (v7.19 ND-4) — so a thread created by a MessageButton click showed
+  // "কথোপকথন পাওয়া যায়নি" and no message could ever be sent. The
+  // thread now loads its own conversation directly, empty or not.
+  const conv = convQ.data;
 
   const msgsQ = useQuery({
     queryKey: ["conversations", convId, "messages"],
@@ -104,44 +125,52 @@ function ThreadView({ convId }: { convId: number }) {
       qc.invalidateQueries({ queryKey: ["conversations", convId, "messages"] });
       qc.invalidateQueries({ queryKey: ["conversations"] });
     },
-    onError: (e) => toast(apiErrorMessage(e), "error"),
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
   });
 
-  if (convsQ.isLoading || msgsQ.isLoading) return <Spinner label={t("loading")} />;
-  if (msgsQ.isError) return <ErrorState message={apiErrorMessage(msgsQ.error)} onRetry={() => msgsQ.refetch()} />;
-  if (convsQ.isSuccess && !conv) {
-    return (
-      <EmptyState
-        title={t("conversationNotFound")}
-        action={
-          <Link to="/messages">
-            <Button variant="secondary">{t("back")}</Button>
-          </Link>
-        }
-      />
-    );
+  if (convQ.isLoading || msgsQ.isLoading) return <Spinner label={t("loading")} />;
+  if (msgsQ.isError) return <ErrorState message={apiErrorMessage(msgsQ.error, t)} onRetry={() => msgsQ.refetch()} />;
+  if (convQ.isError) {
+    // A missing thread (or one the user is not part of) is a 404: show
+    // the Bangla empty state, not a raw API error.
+    if (isNotFound(convQ.error)) {
+      return (
+        <EmptyState
+          title={t("conversationNotFound")}
+          action={
+            <LinkButton to="/messages" variant="secondary">{t("back")}</LinkButton>
+          }
+        />
+      );
+    }
+    return <ErrorState message={apiErrorMessage(convQ.error, t)} onRetry={() => convQ.refetch()} />;
   }
 
   const other = conv?.other;
+  // v7.23: same role-word -> Bangla role label as the inbox row.
+  const otherName = other ? displayUserName(other.name, other.role, t) : "";
   const canSend = draft.trim().length > 0 && !sendMutation.isPending;
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col">
-      <Link to="/messages" className="mb-4 inline-flex items-center gap-2 self-start text-sm font-bold text-leaf hover:underline">
+      <Link to="/messages" className="mb-4 inline-flex items-center gap-2 self-start text-sm font-bold text-ghorange hover:underline">
         <ArrowLeft className="h-4 w-4" /> {t("back")}
       </Link>
       <Card className="flex min-h-[60vh] flex-col overflow-hidden">
         <div className="border-b border-line px-4 py-3.5 sm:px-5">
           <p className="flex items-center gap-2.5">
             <span className="grid h-9 w-9 place-items-center rounded-full bg-leaf text-sm font-extrabold text-white">
-              {other?.name.charAt(0).toUpperCase()}
+              {otherName.charAt(0).toUpperCase()}
             </span>
             <span className="min-w-0">
-              <b className="block truncate text-[15px]">{other?.name}</b>
-              <span className="block truncate text-xs text-muted">
+              <b className="block truncate text-[15px]">{otherName}</b>
+              <span className="block truncate text-xs text-muted dark:text-nightmuted">
                 {other && t(`role${other.role[0].toUpperCase()}${other.role.slice(1)}`)}
-                {other?.district ? ` · ${other.district}` : ""}
-                {conv?.listing_name ? ` · ${t("conversationAbout")} ${conv.listing_name}` : ""}
+                {other?.district ? ` · ${districtName(other.district, lang)}` : ""}
+                {conv?.listing_name ? ` · ${t("conversationAbout")} ${displayName(conv.listing_name, lang)}` : ""}
+                {conv?.order_id && conv?.order_product_name
+                  ? ` · ${t("tr_orderId")} #${fmtNum(conv.order_id, 0)} · ${displayName(conv.order_product_name, lang)}`
+                  : ""}
               </span>
             </span>
           </p>
@@ -149,7 +178,7 @@ function ThreadView({ convId }: { convId: number }) {
 
         <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5" style={{ maxHeight: "55vh" }}>
           {messages.length === 0 && (
-            <p className="py-8 text-center text-sm text-muted">{t("noMessagesYet")}</p>
+            <p className="py-8 text-center text-sm text-muted dark:text-nightmuted">{t("noMessagesYet")}</p>
           )}
           {messages.map((m) => {
             const mine = m.sender_id === user?.id;
@@ -171,7 +200,7 @@ function ThreadView({ convId }: { convId: number }) {
         </div>
 
         <form
-          className="flex items-center gap-2 border-t border-line bg-white px-3 py-3 sm:px-4"
+          className="flex items-center gap-2 border-t border-line bg-white px-3 py-3 dark:border-nightline dark:bg-nightcard sm:px-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (canSend) sendMutation.mutate(draft.trim());
@@ -187,7 +216,7 @@ function ThreadView({ convId }: { convId: number }) {
             placeholder={t("typeMessage")}
             maxLength={2000}
             autoComplete="off"
-            className="min-w-0 flex-1 rounded-full border border-line bg-cream px-4 py-2.5 text-sm outline-none focus:border-leaf"
+            className="min-w-0 flex-1 rounded-full border border-line bg-cream px-4 py-2.5 text-sm outline-none focus:border-leaf dark:border-nightline dark:bg-white/10 dark:text-paper dark:placeholder:text-nightmuted"
           />
           <Button type="submit" disabled={!canSend} loading={sendMutation.isPending} aria-label={t("sendMessage")}>
             <Send className="h-4 w-4" />
@@ -195,7 +224,7 @@ function ThreadView({ convId }: { convId: number }) {
           </Button>
         </form>
       </Card>
-      <p className="mt-3 text-center text-xs text-muted">{t("chatPrivacyNote")}</p>
+      <p className="mt-3 text-center text-xs text-muted dark:text-nightmuted">{t("chatPrivacyNote")}</p>
     </div>
   );
 }
@@ -207,7 +236,7 @@ export function MessagesPage() {
 
   if (id) {
     if (!Number.isFinite(threadId)) {
-      return <EmptyState title={t("conversationNotFound")} action={<Link to="/messages"><Button variant="secondary">{t("back")}</Button></Link>} />;
+      return <EmptyState title={t("conversationNotFound")} action={<LinkButton to="/messages" variant="secondary">{t("back")}</LinkButton>} />;
     }
     return <ThreadView convId={threadId} />;
   }
@@ -217,23 +246,28 @@ export function MessagesPage() {
 
 function ConversationList() {
   const { t } = useLang();
+  const { user } = useAuth();
   const q = useQuery({ queryKey: ["conversations"], queryFn: conversationsApi.list, retry: false });
+
+  // v7.21: transporters message the buyer/farmer of their assigned
+  // deliveries, so the copy speaks to them too.
+  const isTransporter = user?.role === "transporter";
 
   return (
     <div className="mx-auto max-w-2xl">
-      <PageHeader title={t("messagesTitle")} sub={t("messagesSub")} />
+      <PageHeader title={t("messagesTitle")} sub={t(isTransporter ? "messagesSubTransporter" : "messagesSub")} />
       <p className="mb-4 rounded-2xl bg-mint px-4 py-2.5 text-xs font-semibold text-forest">{t("chatPrivacyNote")}</p>
       {q.isLoading && <Spinner label={t("loading")} />}
-      {q.isError && <ErrorState message={apiErrorMessage(q.error)} onRetry={() => q.refetch()} />}
+      {q.isError && <ErrorState message={apiErrorMessage(q.error, t)} onRetry={() => q.refetch()} />}
       {q.isSuccess && q.data.length === 0 && (
         <EmptyState
           icon={<MessageSquare className="h-10 w-10 text-leaf" />}
           title={t("noConversations")}
-          hint={t("noConversationsHint")}
+          hint={t(isTransporter ? "noConversationsHintTransporter" : "noConversationsHint")}
           action={
-            <Link to="/marketplace">
-              <Button>{t("navMarket")}</Button>
-            </Link>
+            <LinkButton to={isTransporter ? "/deliveries" : "/marketplace"}>
+              {t(isTransporter ? "navDeliveries" : "navMarket")}
+            </LinkButton>
           }
         />
       )}
