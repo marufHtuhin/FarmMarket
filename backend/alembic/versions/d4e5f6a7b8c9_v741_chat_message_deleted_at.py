@@ -42,7 +42,7 @@ def upgrade() -> None:
         with op.batch_alter_table("chat_messages", recreate="always") as batch_op:
             batch_op.add_column(sa.Column('deleted_at', sa.DateTime(), nullable=True))
     else:
-        op.add_column('products', sa.Column('deleted_at', sa.DateTime(), nullable=True))
+        op.add_column('chat_messages', sa.Column('deleted_at', sa.DateTime(), nullable=True))
 
 
 def downgrade() -> None:

@@ -3198,3 +3198,16 @@ cover kora. Kono notun feature nai, shudhu SQA-r defect-gula.
 - **README:** live link Vercel primary + Render, 28 product, live
   বাজারদর, moderation/verification, COD + delivery fee, deploy stack
   ar env var update, notun screenshot.
+
+## v7.42 — deleted_at migration hotfix (10 Dec 2026)
+
+Render deploy of v7.41 failed: d4e5f6a7b8c9's MySQL branch added
+`deleted_at` to `products` instead of `chat_messages` (copy-paste
+from b9d2), so live TiDB had a stray products.deleted_at and
+chat_messages.deleted_at missing; validate_live_schema refused to
+start (old v7.40 kept serving). Fix: correct d4e5 table name for
+fresh DBs + new migration e5f6a7b8c9d0 repairing the live state
+(add chat_messages.deleted_at if missing, drop stray
+products.deleted_at if present; inspector-guarded, plain ALTER on
+TiDB). No manual SQL — container-start alembic upgrade head repairs
+it. Regression test simulates the broken live state.

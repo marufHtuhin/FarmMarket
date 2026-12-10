@@ -114,11 +114,11 @@ def test_seed_created_db_recovers_via_documented_path(tmp_path):
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
     assert "CircularDependencyError" not in upgrade.stdout + upgrade.stderr
-    assert "d4e5f6a7b8c9" in _current_revision(db_path)
+    assert "e5f6a7b8c9d0" in _current_revision(db_path)
     # Re-running the upgrade is a no-op, not a second crash.
     again = _alembic(db_path, "upgrade", "head")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert "d4e5f6a7b8c9" in _current_revision(db_path)
+    assert "e5f6a7b8c9d0" in _current_revision(db_path)
 
 
 def test_v7_rename_scopes_to_demo_rows_only(tmp_path):
@@ -144,7 +144,7 @@ def test_fresh_migration_built_db_upgrades_cleanly(tmp_path):
     db_path = tmp_path / "fresh.db"
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert "d4e5f6a7b8c9" in _current_revision(db_path)
+    assert "e5f6a7b8c9d0" in _current_revision(db_path)
     cols = {c["name"] for c in inspect(create_engine(f"sqlite:///{db_path}")).get_columns("orders")}
     assert {"payment_method", "phone", "delivery_zone", "checkout_id"} <= cols
 
@@ -175,7 +175,7 @@ def test_resume_after_partial_ddl_failure(tmp_path):
     engine.dispose()
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert "d4e5f6a7b8c9" in _current_revision(db_path)
+    assert "e5f6a7b8c9d0" in _current_revision(db_path)
     again = _alembic(db_path, "upgrade", "head")
     assert again.returncode == 0, again.stdout + again.stderr
     cols = {c["name"] for c in inspect(
@@ -183,3 +183,33 @@ def test_resume_after_partial_ddl_failure(tmp_path):
     assert {"delivery_partner_id", "tracking_id", "delivery_fee",
             "payment_method", "phone", "delivery_zone",
             "checkout_id"} <= cols
+
+
+def test_v742_repairs_wrong_table_deleted_at(tmp_path):
+    """v7.42 regression: live TiDB reached d4e5f6a7b8c9 with stray
+    products.deleted_at and chat_messages.deleted_at missing (d4e5
+    MySQL branch added the column to the wrong table). Upgrade head
+    must repair both; re-running is a no-op."""
+    db_path = tmp_path / "repair.db"
+    up = _alembic(db_path, "upgrade", "d4e5f6a7b8c9")
+    assert up.returncode == 0, up.stdout + up.stderr
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        # Recreate the live broken state.
+        conn.execute(text(
+            "ALTER TABLE products ADD COLUMN deleted_at DATETIME"))
+        conn.execute(text(
+            "CREATE TABLE chat_messages_new AS SELECT id, conversation_id,"
+            " sender_id, body, created_at, read_at FROM chat_messages"))
+        conn.execute(text("DROP TABLE chat_messages"))
+        conn.execute(text(
+            "ALTER TABLE chat_messages_new RENAME TO chat_messages"))
+    engine.dispose()
+    upgrade = _alembic(db_path, "upgrade", "head")
+    assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    insp = inspect(create_engine(f"sqlite:///{db_path}"))
+    assert "deleted_at" in {c["name"] for c in insp.get_columns("chat_messages")}
+    assert "deleted_at" not in {c["name"] for c in insp.get_columns("products")}
+    again = _alembic(db_path, "upgrade", "head")
+    assert again.returncode == 0, again.stdout + again.stderr
