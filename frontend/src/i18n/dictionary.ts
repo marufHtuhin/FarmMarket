@@ -565,6 +565,11 @@ export const newBn = {
   conversationAbout: "বিষয়",
   chatPrivacyNote: "চ্যাট শুধু FarmMarket-এর ভেতরেই হয় — ফোন নম্বর কখনো শেয়ার করা হয় না।",
   conversationNotFound: "কথোপকথন পাওয়া যায়নি",
+  messageDeleted: "মেসেজটি মুছে ফেলা হয়েছে",
+  deleteMessage: "মেসেজ মুছুন",
+  deleteMessageConfirm: "এই মেসেজটি মুছে ফেলতে চান?",
+  deleteYes: "মুছুন",
+  cancelAction: "বাতিল",
   // Notifications / profile
   notificationsTitle: "নোটিফিকেশন",
   markAllRead: "সব পড়া হয়েছে চিহ্নিত করুন",
@@ -1480,6 +1485,11 @@ export const newEn = {
   conversationAbout: "About",
   chatPrivacyNote: "Chat stays inside FarmMarket — phone numbers are never shared.",
   conversationNotFound: "Conversation not found",
+  messageDeleted: "This message was deleted",
+  deleteMessage: "Delete message",
+  deleteMessageConfirm: "Delete this message?",
+  deleteYes: "Delete",
+  cancelAction: "Cancel",
   // Notifications / profile
   notificationsTitle: "Notifications",
   markAllRead: "Mark all as read",

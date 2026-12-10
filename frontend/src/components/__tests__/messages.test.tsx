@@ -21,6 +21,7 @@ vi.mock("../../services/api", async (importOriginal) => {
       getMessages: vi.fn(),
       sendMessage: vi.fn(),
       markRead: vi.fn(),
+      deleteMessage: vi.fn(),
     },
   };
 });
@@ -260,5 +261,25 @@ describe("MessagesPage v7.23: Bangla names and errors", () => {
     renderWithProviders(<MessagesRoutes />, { route: "/messages/7" });
     await waitFor(() => expect(screen.getByText("আপনি এই কথোপকথনের অংশ নন")).toBeInTheDocument());
     expect(screen.queryByText("Not a participant in this conversation")).not.toBeInTheDocument();
+  });
+});
+
+describe("MessagesPage v7.41: delete own message", () => {
+  it("confirms, deletes, and shows the placeholder", async () => {
+    mocked.get.mockResolvedValue(CONV);
+    const mine = { id: 5, sender_id: 2, sender_name: "Dhaka Fresh Mart", body: "wrong price sorry", created_at: "2026-11-17T10:00:00", read_at: null };
+    mocked.getMessages
+      .mockResolvedValueOnce([mine])
+      .mockResolvedValue([{ ...mine, body: "", deleted: true }]);
+    mocked.markRead.mockResolvedValue({ marked_read: 0 });
+    mocked.deleteMessage.mockResolvedValue({ ...mine, body: "", deleted: true });
+    renderWithProviders(<MessagesRoutes />, { route: "/messages/7" });
+    await waitFor(() => expect(screen.getByText("wrong price sorry")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
+    expect(screen.getByText("Delete this message?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocked.deleteMessage).toHaveBeenCalledWith(7, 5));
+    await waitFor(() => expect(screen.getByText("This message was deleted")).toBeInTheDocument());
+    expect(screen.queryByText("wrong price sorry")).not.toBeInTheDocument();
   });
 });

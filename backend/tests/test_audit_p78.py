@@ -222,7 +222,7 @@ def test_sklearn_forecast_prefers_real_series(db):
     assert r["series"]["real_only"] is True
     assert r["series"]["synthetic_share"] == 0.0
     assert r["series"]["sources"] == ["manual-entry"]
-    assert not any("SYNTHETIC" in w for w in r["warnings"])
+    assert not any("synthetic" in w.lower() for w in r["warnings"])
     assert len(r["forecast"]) == 4
 
 

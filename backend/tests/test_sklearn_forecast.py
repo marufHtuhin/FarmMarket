@@ -33,7 +33,7 @@ def test_forecast_sklearn_shape_and_provenance(db):
     assert all(p["lower"] <= p["yhat"] <= p["upper"] and p["yhat"] > 0 for p in r["forecast"])
     assert r["series"]["synthetic_share"] == 1.0
     assert r["series"]["points"] >= 30
-    assert any("SYNTHETIC" in w for w in r["warnings"])
+    assert any("synthetic" in w.lower() for w in r["warnings"])
     assert any("scikit-learn" in w for w in r["warnings"])
     assert r["signal"]["direction"] in ("up", "down", "flat")
     assert "expected_change_pct" in r["signal"]

@@ -50,7 +50,8 @@ def _unread_count(db: Session, conv_id: int, user_id: int) -> int:
     return (
         db.query(models.ChatMessage)
         .filter_by(conversation_id=conv_id, read_at=None)
-        .filter(models.ChatMessage.sender_id != user_id)
+        .filter(models.ChatMessage.sender_id != user_id,
+                models.ChatMessage.deleted_at.is_(None))
         .count()
     )
 
@@ -95,8 +96,9 @@ def _serialize(db: Session, conv: models.ChatConversation, user, unread=_MISSING
         "offer_id": conv.offer_id,
         "unread_count": unread,
         "last_message": (
-            {"body": last.body[:PREVIEW_LEN], "sender_id": last.sender_id,
-             "created_at": last.created_at}
+            {"body": ("" if last.deleted_at else last.body[:PREVIEW_LEN]),
+             "sender_id": last.sender_id, "created_at": last.created_at,
+             "deleted": last.deleted_at is not None}
             if last else None
         ),
         "created_at": conv.created_at,
@@ -271,7 +273,8 @@ def list_mine(db: Session = Depends(get_db), user=Depends(get_current_user)):
             db.query(models.ChatMessage.conversation_id, func.count(models.ChatMessage.id))
             .filter(models.ChatMessage.conversation_id.in_(ids),
                     models.ChatMessage.sender_id != user.id,
-                    models.ChatMessage.read_at.is_(None))
+                    models.ChatMessage.read_at.is_(None),
+                    models.ChatMessage.deleted_at.is_(None))
             .group_by(models.ChatMessage.conversation_id).all())
         last_ids = dict(
             db.query(models.ChatMessage.conversation_id, func.max(models.ChatMessage.id))
@@ -309,7 +312,8 @@ def unread_count(db: Session = Depends(get_db), user=Depends(get_current_user)):
         db.query(models.ChatMessage)
         .filter(models.ChatMessage.conversation_id.in_(conv_ids),
                 models.ChatMessage.sender_id != user.id,
-                models.ChatMessage.read_at.is_(None))
+                models.ChatMessage.read_at.is_(None),
+                models.ChatMessage.deleted_at.is_(None))
         .count()
     )
     return {"unread": total}
@@ -341,9 +345,7 @@ def get_messages(conv_id: int, db: Session = Depends(get_db), user=Depends(get_c
         .order_by(models.ChatMessage.id.asc())
         .all()
     )
-    return [{"id": m.id, "sender_id": m.sender_id, "sender_name": m.sender.name,
-             "body": m.body, "created_at": m.created_at, "read_at": m.read_at}
-            for m in rows]
+    return [_message_dict(m) for m in rows]
 
 
 @router.post("/{conv_id}/messages")
@@ -369,8 +371,35 @@ def send_message(conv_id: int, data: schemas.ChatMessageIn, db: Session = Depend
              message=f"{display_name(user)}: {body[:PREVIEW_LEN]}"))
     db.commit()
     db.refresh(msg)
-    return {"id": msg.id, "sender_id": msg.sender_id, "sender_name": user.name,
-            "body": msg.body, "created_at": msg.created_at, "read_at": msg.read_at}
+    return _message_dict(msg)
+
+
+def _message_dict(m: models.ChatMessage) -> dict:
+    deleted = m.deleted_at is not None
+    return {"id": m.id, "sender_id": m.sender_id, "sender_name": m.sender.name,
+            "body": "" if deleted else m.body, "deleted": deleted,
+            "created_at": m.created_at, "read_at": m.read_at}
+
+
+@router.delete("/{conv_id}/messages/{msg_id}")
+def delete_message(conv_id: int, msg_id: int, db: Session = Depends(get_db),
+                   user=Depends(get_current_user)):
+    """v7.41: sender deletes own message (soft-delete, WhatsApp-style).
+    Body is cleared so it cannot leak via API/inbox; both sides keep a
+    placeholder row. Idempotent for the sender."""
+    conv = _get_participant_conversation(db, conv_id, user)
+    msg = (db.query(models.ChatMessage)
+           .filter_by(id=msg_id, conversation_id=conv.id).first())
+    if not msg:
+        raise HTTPException(404, "Message not found")
+    if msg.sender_id != user.id:
+        raise HTTPException(403, "You can only delete your own message")
+    if msg.deleted_at is None:
+        msg.deleted_at = datetime.utcnow()
+        msg.body = ""
+        db.commit()
+        db.refresh(msg)
+    return _message_dict(msg)
 
 
 @router.post("/{conv_id}/read")
@@ -380,7 +409,8 @@ def mark_read(conv_id: int, db: Session = Depends(get_db), user=Depends(get_curr
     count = (
         db.query(models.ChatMessage)
         .filter_by(conversation_id=conv.id, read_at=None)
-        .filter(models.ChatMessage.sender_id != user.id)
+        .filter(models.ChatMessage.sender_id != user.id,
+                models.ChatMessage.deleted_at.is_(None))
         .update({"read_at": now})
     )
     db.commit()

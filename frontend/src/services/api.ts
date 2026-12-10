@@ -298,7 +298,7 @@ export interface ChatConversation {
   listing_name?: string | null;
   offer_id?: number | null;
   unread_count: number;
-  last_message?: { body: string; sender_id: number; created_at?: string } | null;
+  last_message?: { body: string; sender_id: number; created_at?: string; deleted?: boolean } | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -308,6 +308,7 @@ export interface ChatMessage {
   sender_id: number;
   sender_name?: string;
   body: string;
+  deleted?: boolean;
   created_at?: string;
   read_at?: string | null;
 }
@@ -957,6 +958,8 @@ export const conversationsApi = {
     api.post<ChatMessage>(`/conversations/${id}/messages`, { body }).then((r) => r.data),
   markRead: (id: number) =>
     api.post<{ marked_read: number }>(`/conversations/${id}/read`, {}).then((r) => r.data),
+  deleteMessage: (id: number, msgId: number) =>
+    api.delete<ChatMessage>(`/conversations/${id}/messages/${msgId}`).then((r) => r.data),
 };
 
 export const notificationsApi = {

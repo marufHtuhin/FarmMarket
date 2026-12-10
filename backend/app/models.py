@@ -524,6 +524,9 @@ class ChatMessage(Base):
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # v7.41: soft-delete — sender can delete own message; body is cleared
+    # and both sides see a placeholder. NULL = not deleted.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     conversation = relationship("ChatConversation", back_populates="messages")
     sender = relationship("User")
 

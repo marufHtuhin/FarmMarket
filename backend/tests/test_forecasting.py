@@ -24,7 +24,7 @@ def test_forecast_pair_shape_and_provenance(db):
     assert len(r["forecast"]) == 6 and r["frequency"] == "W"
     assert all(p["lower"] <= p["yhat"] <= p["upper"] and p["yhat"] > 0 for p in r["forecast"])
     assert r["series"]["synthetic_share"] == 1.0
-    assert any("SYNTHETIC" in w for w in r["warnings"])
+    assert any("synthetic" in w.lower() for w in r["warnings"])
     assert r["validation"]["folds"] >= 1 and "skill_vs_baseline" in r["validation"]
 
 

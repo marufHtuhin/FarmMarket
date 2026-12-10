@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, MessageSquare, Send } from "lucide-react";
+import { ArrowLeft, MessageSquare, Send, Trash2 } from "lucide-react";
 import { conversationsApi } from "../services/api";
 import type { ChatConversation } from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
@@ -55,7 +55,7 @@ function ConversationRow({ conv }: { conv: ChatConversation }) {
             away. With no message yet there is no preview — say so
             explicitly instead of leaving the row bare. */}
         {last ? (
-          <span className="mt-0.5 block truncate text-sm text-[#4c5f52]">{last.body}</span>
+          <span className="mt-0.5 block truncate text-sm italic text-[#4c5f52]">{last.deleted ? t("messageDeleted") : last.body}</span>
         ) : (
           <span className="mt-0.5 block truncate text-sm italic text-muted dark:text-nightmuted">{t("noMessagesYet")}</span>
         )}
@@ -71,6 +71,7 @@ function ThreadView({ convId }: { convId: number }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [draft, setDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const markedUpTo = useRef(0);
 
@@ -122,6 +123,16 @@ function ThreadView({ convId }: { convId: number }) {
     mutationFn: (body: string) => conversationsApi.sendMessage(convId, body),
     onSuccess: () => {
       setDraft("");
+      qc.invalidateQueries({ queryKey: ["conversations", convId, "messages"] });
+      qc.invalidateQueries({ queryKey: ["conversations"] });
+    },
+    onError: (e) => toast(apiErrorMessage(e, t), "error"),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (msgId: number) => conversationsApi.deleteMessage(convId, msgId),
+    onSuccess: () => {
+      setConfirmDeleteId(null);
       qc.invalidateQueries({ queryKey: ["conversations", convId, "messages"] });
       qc.invalidateQueries({ queryKey: ["conversations"] });
     },
@@ -189,10 +200,35 @@ function ThreadView({ convId }: { convId: number }) {
                     mine ? "rounded-br-sm bg-forest text-white" : "rounded-bl-sm bg-cream text-ink"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                  <p className={`mt-1 text-right text-[11px] ${mine ? "text-white/70" : "text-muted"}`}>
-                    {m.created_at ? fmtDateTime(m.created_at) : ""}
+                  {m.deleted ? (
+                    <p className="italic opacity-70">{t("messageDeleted")}</p>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{m.body}</p>
+                  )}
+                  <p className={`mt-1 flex items-center justify-end gap-2 text-[11px] ${mine ? "text-white/70" : "text-muted"}`}>
+                    {mine && !m.deleted && confirmDeleteId !== m.id && (
+                      <button type="button" aria-label={t("deleteMessage")} title={t("deleteMessage")}
+                        onClick={() => setConfirmDeleteId(m.id)}
+                        className="rounded p-0.5 opacity-70 transition hover:opacity-100">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <span>{m.created_at ? fmtDateTime(m.created_at) : ""}</span>
                   </p>
+                  {mine && !m.deleted && confirmDeleteId === m.id && (
+                    <p className="mt-2 flex items-center gap-2 text-xs">
+                      <span>{t("deleteMessageConfirm")}</span>
+                      <button type="button" disabled={deleteMutation.isPending}
+                        onClick={() => deleteMutation.mutate(m.id)}
+                        className="rounded-full bg-white px-2.5 py-1 font-bold text-red-700 disabled:opacity-60">
+                        {t("deleteYes")}
+                      </button>
+                      <button type="button" onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-full border border-white/50 px-2.5 py-1 font-bold text-white">
+                        {t("cancelAction")}
+                      </button>
+                    </p>
+                  )}
                 </div>
               </div>
             );

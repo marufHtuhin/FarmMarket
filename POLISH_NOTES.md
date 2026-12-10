@@ -3181,3 +3181,20 @@ cover kora. Kono notun feature nai, shudhu SQA-r defect-gula.
   (b9d2f4a1c8e6) porjonto jabe, delivery_partners age thekei thakleo.
 - **Verify:** migration test 4/4 (resume-state simulation shoho:
   84706 stamp + delivery_partners pre-create kore upgrade head).
+
+## v7.41 — message delete + CI fix + README refresh (10 Dec 2026)
+
+- **Message delete:** nijer pathano chat message delete kora jay
+  (trash icon → inline confirm). Soft-delete: body clear hoye jay,
+  dujoner kachei "মেসেজটি মুছে ফেলা হয়েছে" placeholder thake, inbox
+  preview/unread-e body leak hoy na. Onner message delete 403.
+  Migration d4e5f6a7b8c9 (chat_messages.deleted_at, TiDB-safe
+  idempotent) container start-e auto cholbe.
+- **CI fix:** GitHub CI fail-er karon test_sklearn_forecast — v7.38-e
+  warning wording "SYNTHETIC..." theke "Built on synthetic
+  illustrative data..." hoyeche, test purono uppercase khujchilo.
+  Assertion case-insensitive kora hoyeche (3 file). Local CI parity:
+  backend subset 253 passed, frontend 430/430 + build pass.
+- **README:** live link Vercel primary + Render, 28 product, live
+  বাজারদর, moderation/verification, COD + delivery fee, deploy stack
+  ar env var update, notun screenshot.

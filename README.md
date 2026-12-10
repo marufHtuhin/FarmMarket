@@ -1,6 +1,6 @@
 # 🌾 FARMMARKET — Fair-Price Market Access for Farmers
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-2E7D32?style=for-the-badge&logo=render&logoColor=white)](https://farmmarket-gdcm.onrender.com)
+[![Live Site](https://img.shields.io/badge/Live_Site-2E7D32?style=for-the-badge&logo=vercel&logoColor=white)](https://farmmarketai.vercel.app)
 [![CI](https://github.com/marufHtuhin/FarmMarket/actions/workflows/ci.yml/badge.svg)](https://github.com/marufHtuhin/FarmMarket/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -20,19 +20,21 @@ Built by **Team Agronexis** for a hackathon. Primary market:
 Ghana (GHS), Tanzania (TZS) and Uganda (UGX) — per-market pricing only,
 currencies are never mixed.
 
-## 🚀 Live Demo
+## 🚀 Live Site
 
-**https://farmmarket-gdcm.onrender.com**
+- **Primary (Vercel frontend): https://farmmarketai.vercel.app**
+- **Render (backend + full site): https://farmmarket-gdcm.onrender.com**
 
-> The demo runs on free-tier hosting, so the first load can take ~30 seconds
-> while the server wakes up. Demo accounts are listed in
-> [Demo accounts](#demo-accounts) below — no sign-up needed to try it.
+Both links serve the same app, backend and TiDB database. Free-tier
+hosting means the first load can take ~30 seconds while the Render
+server wakes up. Seeded demo accounts are listed in
+[Demo accounts](#demo-accounts) below.
 
 ## 📸 Screenshots
 
-| Homepage | Marketplace |
+| Homepage | Product detail |
 |---|---|
-| ![FarmMarket homepage](docs/screenshots/homepage.png) | ![FarmMarket marketplace](docs/screenshots/marketplace.png) |
+| ![FarmMarket homepage](docs/screenshots/homepage.png) | ![FarmMarket product detail](docs/screenshots/product-detail.png) |
 
 ## 📑 Table of Contents
 
@@ -61,12 +63,16 @@ currencies are never mixed.
   reject offers (accepting creates an order with atomic stock reservation).
 - Assign a transporter to an accepted order; track deliveries.
 - Message buyers in-app about listings, offers and orders (no phone
-  numbers are shown — chat only).
+  numbers are shown — chat only); delete your own sent message
+  (soft-delete placeholder shown to both sides).
 - Photo grade check, price forecasts, Krishi Bondhu assistant, Digital Twin
   batches with QR codes and simulated-sensor readings.
 
 ### Buyer
-- Search produce by name and district; view product detail with photos.
+- Search produce by name and district; view product detail with photos
+  (28 seeded products with real photos).
+- Per-account cart with cash-on-delivery (COD) checkout; delivery fee
+  ৳70 inside Dhaka / ৳120 outside (up to 5 kg, +৳5/kg after).
 - Make offers on listings; place direct orders; publish demands.
 - Message farmers in-app about listings, offers and orders (no phone
   numbers are shown — chat only).
@@ -78,10 +84,16 @@ currencies are never mixed.
   delivered) with a proof note.
 
 ### Admin
-- Dashboard stats, user management + verification, audit logs, data-source
-  monitoring (source, coverage, last sync, freshness), dispatch oversight.
-- Enter daily market prices by hand (crop × hub × date) — the realtime
-  price path; every price carries source + timestamp and a REAL/DEMO label.
+- Dashboard stats, user management + seller verification, audit logs,
+  data-source monitoring (source, coverage, last sync, freshness),
+  dispatch oversight.
+- Post moderation: verified farmers' new posts wait for admin approval
+  (approve / reject with feedback / hide / restrict / delete);
+  unverified farmers cannot post.
+- Category management and delivery-partner management (Steadfast,
+  Pathao, RedX, Paperfly — manual assignment, no live courier API yet).
+- Manual daily price entry remains available as a fallback; the public
+  বাজারদর page uses live feeds (below).
 
 ### Intelligence
 - **Price forecasting** — scikit-learn RandomForest (built in) and Prophet
@@ -93,7 +105,13 @@ currencies are never mixed.
   stale warning.
 - **Photo grade check** — PyTorch transfer learning (ResNet18/MobileNetV3)
   with a scikit-learn RandomForest baseline; no trained model ships.
-- **Krishi Bondhu assistant** — OpenRouter answering from its own knowledge;
+- **Live বাজারদর prices** — Dhaka from the Programming Hero BazarDor
+  open API; the other seven divisions from Bangladesh DAM daily prices
+  via the Dordekha API. Source and actual price date are shown on the
+  page; data can lag a few days and is never presented as today's.
+- **Krishi Bondhu assistant** — OpenRouter (model chain: Nemotron 3.5
+  Super VL → Gemma 31B → Gemma 26B, all free tier) answering in the
+  selected Bangla/English, including live price questions;
   template fallback from the FarmMarket notes without
   a key. Replies stream token-by-token (SSE) with a non-stream fallback; admins can run a
   live probe at `POST /api/v1/assistant/test` and check
@@ -101,8 +119,8 @@ currencies are never mixed.
   crop photo (`POST /api/v1/assistant/chat-image`) for OpenRouter vision disease
   detection — structured cause/solution/prevention analysis, no key means a
   clear error, never a fabricated diagnosis.
-- **Weather (past / present / future)** — Open-Meteo, no API key needed:
-  past 7 days + current conditions + next 7 days per hub, from a single
+- **Weather** — Open-Meteo, no API key needed, for all 8 divisions:
+  past 7 days + current conditions + next 7 days, from a single
   Forecast API call (`past_days=7`); every value carries source +
   timestamp, and an unreachable service shows a labelled unavailable state.
 - **Logistics** — heuristic planner plus OR-Tools VRP (capacity, time
@@ -121,11 +139,11 @@ currencies are never mixed.
 |---|---|
 | Frontend | React 19 + TypeScript + Vite, Tailwind CSS, React Router, TanStack Query, Recharts, Leaflet/OSM, PWA |
 | Backend | Python 3.12 + FastAPI, SQLAlchemy 2 + Alembic |
-| Database | MySQL 8 (SQLite fallback for the quick demo) |
+| Database | TiDB Cloud (MySQL-compatible) in production; MySQL 8 / SQLite locally |
 | Auth | JWT access + refresh-token rotation, Passlib (bcrypt) |
 | AI/ML | Prophet + scikit-learn forecasting; PyTorch + scikit-learn vision; OpenRouter assistant (template fallback, no key needed) |
 | Logistics | OR-Tools VRP + OSRM (haversine fallback) |
-| Deployment | Render + TiDB Cloud (live), Docker Compose (local), Caddy + VPS (alternative) |
+| Deployment | Vercel frontend + Render backend (Docker) + TiDB Cloud (live), Docker Compose (local), Caddy + VPS (alternative) |
 | API Testing | Postman (86 requests, 15 folders) |
 | Tests | pytest, Vitest, Playwright |
 
@@ -260,7 +278,7 @@ After running `python seed_demo.py` (password `Demo123!` for all):
 | Transporter | transporter@farmmarket.demo | Dhaka Cold Chain | Dhaka |
 | Admin | admin@farmmarket.demo | Admin | Dhaka |
 
-The seed also creates 10 product listings, 6 buyer demands, 10 price records,
+The seed also creates 28 product listings with real photos, 6 buyer demands, 10 price records,
 2 farms, 1 vehicle, 1 offer and 2 years of weekly synthetic price history
 (5 hubs × 5 crops × 104 weeks = 2,600 rows) for the forecasters. These are
 public demo credentials — change/remove them before deployment.
@@ -268,7 +286,7 @@ public demo credentials — change/remove them before deployment.
 ## 🎬 Demo Script (for judges)
 
 1. **Toggle Bangla** — open the web app, switch between বাংলা and English, and
-   browse the seeded marketplace (10 listings across 8 districts).
+   browse the seeded marketplace (28 listings with real photos).
 2. **Offer + order** — log in as the buyer (`buyer@farmmarket.demo` /
    `Demo123!`), open a listing and make an offer.
 3. **Farmer accepts + assigns** — log in as the farmer
@@ -282,8 +300,8 @@ public demo credentials — change/remove them before deployment.
    for SIMULATED cold-chain readings. Scan the batch QR (or open
    `/verify/FM-...`) to see the public verification page with the SIMULATED
    badge and the intact hash chain.
-6. **Forecast + assistant** — open Prices for the Dhaka/tomato forecast chart
-   (labelled illustrative demo data), then ask Krishi Bondhu a question in
+6. **Live prices + assistant** — open বাজারদর for live division prices
+   (source + date shown), then ask Krishi Bondhu a price question in
    Bangla or English (template mode without an OpenRouter key).
 7. **Logistics optimisation** — open Logistics, run an OR-Tools optimisation
    (if installed) and compare it with the heuristic baseline on the map.
@@ -336,6 +354,7 @@ Base path: `/api/v1` (health at `/api/health`). Full interactive docs at
 | GET | `/api/v1/conversations/{id}/messages` | Participant | Thread messages |
 | POST | `/api/v1/conversations/{id}/messages` | Participant | Send a message (rate-limited) |
 | POST | `/api/v1/conversations/{id}/read` | Participant | Mark thread read |
+| DELETE | `/api/v1/conversations/{id}/messages/{msg_id}` | Sender | Delete own message (soft-delete) |
 | POST | `/api/v1/prices/manual` | Admin | Enter a daily market price (source + timestamp stored) |
 | GET | `/api/v1/prices/manual` | Admin | Recent manual price entries |
 | GET | `/api/v1/prices/latest` | Public | Latest price per hub × crop (source + REAL/DEMO label) |
@@ -382,22 +401,28 @@ Copy `backend/.env.example` to `backend/.env`. All integrations are optional:
 | `ACCESS_TOKEN_EXPIRE_MINUTES` / `REFRESH_TOKEN_EXPIRE_DAYS` | Token lifetimes |
 | `ASSISTANT_RATE_LIMIT_PER_MIN` | Assistant rate limit (default 10) |
 | `HUB_PROFILE` | `bangladesh` (default) or `sub_saharan` |
-| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Krishi Bondhu assistant (default chain: google/gemma-4-31b-it:free → google/gemma-4-26b-a4b-it:free) |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Krishi Bondhu assistant (primary model + fallback chain Nemotron 3.5 Super VL → Gemma 31B → Gemma 26B) |
+| `BREVO_API_KEY` / `SMTP_FROM` | Transactional email via Brevo HTTPS API (Render free blocks SMTP ports) |
+| `FRONTEND_ORIGINS` | Allowed CORS origins (Vercel + Render URLs in production) |
 | `OPENROUTER_TIMEOUT_S` | OpenRouter call timeout in seconds (default 20, min 5) |
 | `OPENROUTER_TEST_TIMEOUT_S` | Admin test-probe bound, fixed at 60s in code (not an env var) |
 | `OPENWEATHER_API_KEY` | **Legacy, ignored** — weather now uses keyless Open-Meteo; delete the line if present |
 | `SCHEDULER_ENABLED` | In-app daily price-freshness check (default false; true in production) |
 | `OSRM_BASE_URL` | Road routing (else haversine estimates) |
-| `PUBLIC_BASE_URL` | Base URL encoded in batch QR codes (if unset, the host of the incoming request is used — no localhost default) |
+| `PUBLIC_BASE_URL` | Public frontend URL (the Vercel URL in production; also encoded in batch QR codes) |
 | `ANTHROPIC_API_KEY` | Legacy advisor LLM |
 | `MODEL_DIR` | Where trained vision models live |
 
 ## 🚢 Deployment
 
-**Live deployment (PaaS, free tier):** backend on
-[Render](https://render.com) + MySQL on [TiDB Cloud](https://tidbcloud.com),
-serving the built SPA itself. Full steps: [PAAS_DEPLOY.md](PAAS_DEPLOY.md).
-The Render service auto-deploys on push to `main`.
+**Live deployment (free tier):** frontend on
+[Vercel](https://farmmarketai.vercel.app) (root directory `frontend`;
+`frontend/vercel.json` proxies `/api` and `/uploads` to Render),
+backend on [Render](https://farmmarket-gdcm.onrender.com) (Docker;
+runs `alembic upgrade head` on container start and also serves the
+built SPA), database on [TiDB Cloud](https://tidbcloud.com). Both
+services auto-deploy on push to `main`. Full steps:
+[PAAS_DEPLOY.md](PAAS_DEPLOY.md).
 
 **VPS alternative:** [`DEPLOY.md`](DEPLOY.md) walks through a production
 stack step by step (domain + DNS, env file, `docker-compose.prod.yml` with
@@ -421,13 +446,11 @@ here); verify them on the deployment machine first.
 This is a hackathon-grade build, not a production trading, payments or
 logistics system. The short version:
 
-- **Market prices / forecasts:** seeded records and synthetic history are
-  illustrative demo data, flagged `is_synthetic`. No live Bangladesh
-  market-price feed is connected; the DAM has no public API and none is
-  invented — admin daily entry is the realtime path (see
-  `docs/dam-prices.md`). Every price carries source + timestamp and a
-  REAL/DEMO label; real prices older than 48h show a stale warning. Do not
-  present sample records as current official rates.
+- **Market prices:** the বাজারদর page is live — Dhaka via the BazarDor
+  open API, other divisions via DAM daily prices through Dordekha —
+  with source and actual price date shown (DAM data lags a few days).
+  Forecast training history still includes synthetic rows, flagged
+  `is_synthetic`, and forecasts on synthetic data carry a warning.
 - **Weather page:** Open-Meteo (keyless) past/present/future per hub; the
   separate OpenWeather integration still has no UI surface.
 - **Matching:** a deterministic weighted heuristic, not a trained ML model
@@ -443,14 +466,15 @@ logistics system. The short version:
 - **Digital Twin:** tamper-evident, not a public blockchain; head hashes are
   not anchored externally by default. Simulated sensor readings are labelled
   SIMULATED everywhere.
-- **Payments, identity verification and dispute resolution:** not implemented.
+- **Payments:** cash on delivery only (recorded, no payment gateway).
+  Identity verification and dispute resolution: not implemented.
 
 Full details: [LIMITATIONS.md](LIMITATIONS.md). Architecture:
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## 👥 Team
 
-Built by **Team Agronexis** — [Md. Maruf Hasan Tuhin](https://marufhtuhin.vercel.app/) ([GitHub](https://github.com/marufHtuhin)).
+Built by **Team Agronexis** — [Md. Maruf Hasan Tuhin](https://marufhtuhin.dev/) ([GitHub](https://github.com/marufHtuhin)).
 
 ## 📄 License
 

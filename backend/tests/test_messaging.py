@@ -231,3 +231,31 @@ def test_empty_thread_still_opens_for_first_message(client, db):
                        json={"body": "first"}).status_code == 200
     mine = client.get("/api/v1/conversations", headers=buyer).json()
     assert len(mine) == 1 and mine[0]["last_message"]["body"] == "first"
+
+
+def test_delete_own_message_soft_delete(client, db):
+    farmer, buyer, fid, bid = _pair(client, db)
+    conv = _create(client, buyer, other_user_id=fid).json()
+    cid = conv["id"]
+    msg = client.post(f"/api/v1/conversations/{cid}/messages",
+                      headers=buyer, json={"body": "secret price 999"}).json()
+    # Other participant cannot delete it.
+    r = client.delete(f"/api/v1/conversations/{cid}/messages/{msg['id']}", headers=farmer)
+    assert r.status_code == 403
+    # Missing message 404.
+    r = client.delete(f"/api/v1/conversations/{cid}/messages/999999", headers=buyer)
+    assert r.status_code == 404
+    # Sender deletes: placeholder, body gone everywhere.
+    r = client.delete(f"/api/v1/conversations/{cid}/messages/{msg['id']}", headers=buyer)
+    assert r.status_code == 200, r.text
+    assert r.json()["deleted"] is True and r.json()["body"] == ""
+    for headers in (buyer, farmer):
+        rows = client.get(f"/api/v1/conversations/{cid}/messages", headers=headers).json()
+        assert rows[0]["deleted"] is True and "secret" not in str(rows)
+        inbox = client.get("/api/v1/conversations", headers=headers).json()
+        assert inbox[0]["last_message"]["deleted"] is True
+        assert "secret" not in str(inbox)
+    # Unread no longer counts the deleted message; delete is idempotent.
+    assert client.get("/api/v1/conversations/unread-count", headers=farmer).json()["unread"] == 0
+    r = client.delete(f"/api/v1/conversations/{cid}/messages/{msg['id']}", headers=buyer)
+    assert r.status_code == 200 and r.json()["deleted"] is True
