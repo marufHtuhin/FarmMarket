@@ -2,11 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "destination": "https://farmmarket-gdcm.onrender.com/api/:path*",
+      "destination": "https://farmmarket-api-15gd.onrender.com/api/:path*",
       "source": "/api/:path*"
     },
     {
-      "destination": "https://farmmarket-gdcm.onrender.com/uploads/:path*",
+      "destination": "https://farmmarket-api-15gd.onrender.com/uploads/:path*",
       "source": "/uploads/:path*"
     },
     {
