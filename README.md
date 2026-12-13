@@ -23,7 +23,7 @@ currencies are never mixed.
 ## 🚀 Live Site
 
 - **Primary (Vercel frontend): https://farmmarketai.vercel.app**
-- **Render (backend + full site): https://farmmarket-gdcm.onrender.com**
+- **Render (backend + full site): https://farmmarket-api-15gd.onrender.com**
 
 Both links serve the same app, backend and TiDB database. Free-tier
 hosting means the first load can take ~30 seconds while the Render
@@ -261,7 +261,7 @@ sklearn baseline.
 
 ## 👥 Demo Accounts
 
-After running `python seed_demo.py` (password `Demo123!` for all):
+After running `python seed_demo.py` locally (password `Demo123!` for all local seed accounts; live demo account passwords were rotated for security and are available on request):
 
 | Role | Email | Name / Business | District |
 |---|---|---|---|
@@ -418,7 +418,7 @@ Copy `backend/.env.example` to `backend/.env`. All integrations are optional:
 **Live deployment (free tier):** frontend on
 [Vercel](https://farmmarketai.vercel.app) (root directory `frontend`;
 `frontend/vercel.json` proxies `/api` and `/uploads` to Render),
-backend on [Render](https://farmmarket-gdcm.onrender.com) (Docker;
+backend on [Render](https://farmmarket-api-15gd.onrender.com) (Docker;
 runs `alembic upgrade head` on container start and also serves the
 built SPA), database on [TiDB Cloud](https://tidbcloud.com). Both
 services auto-deploy on push to `main`. Full steps:
