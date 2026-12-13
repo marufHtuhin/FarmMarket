@@ -8,7 +8,7 @@ import { useLang } from "../../i18n/LanguageContext";
 import { ordersApi } from "../../services/api";
 import { displayName, resolveProductImage } from "../../utils/crops";
 import { apiErrorMessage, unitLabel } from "../../utils/format";
-import { Button, LinkButton } from "../ui/core";
+import { Button } from "../ui/core";
 import { Field, Input, Textarea } from "../ui/fields";
 import { ProductImage } from "../ui/ProductImage";
 
@@ -193,6 +193,8 @@ export function CartDrawer() {
   const [zone, setZone] = useState<"dhaka" | "outside">("dhaka");
   const [phone, setPhone] = useState("");
   const [phoneTouched, setPhoneTouched] = useState(false);
+  const [guestName, setGuestName] = useState("");
+  const [guestNameTouched, setGuestNameTouched] = useState(false);
   const [feeQuote, setFeeQuote] = useState<number | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -208,6 +210,7 @@ export function CartDrawer() {
 
   const weightKg = cartWeightKg(lines);
   const phoneValid = isValidPhone(phone);
+  const guestNameValid = user != null || guestName.trim().length >= 2;
 
   // Delivery-charge quote (display only): refetch when the zone or the
   // cart weight changes. The real fee is computed by the server at
@@ -296,7 +299,7 @@ export function CartDrawer() {
   const addressValid = address.trim().length >= 5;
 
   const placeOrder = async () => {
-    if (!user || lines.length === 0 || placing || !addressValid || !phoneValid) return;
+    if (lines.length === 0 || placing || !addressValid || !phoneValid || !guestNameValid) return;
     setPlacing(true);
     setPlaceError("");
     try {
@@ -305,6 +308,7 @@ export function CartDrawer() {
         delivery_address: address.trim(),
         delivery_zone: zone,
         phone: normalizePhone(phone),
+        ...(user ? {} : { guest_name: guestName.trim() }),
       });
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -393,11 +397,14 @@ export function CartDrawer() {
                   className="w-full"
                   onClick={() => {
                     closeCart();
-                    navigate("/orders");
+                    navigate(user ? "/orders" : "/track");
                   }}
                 >
-                  {t("cartViewOrders")}
+                  {user ? t("cartViewOrders") : t("hf_trackOrder")}
                 </Button>
+                {!user && (
+                  <p className="text-sm font-semibold text-muted dark:text-nightmuted">{t("cartTrackHint")}</p>
+                )}
                 <Button
                   variant="ghost"
                   className="w-full"
@@ -492,6 +499,24 @@ export function CartDrawer() {
                   ))}
                 </div>
               </fieldset>
+              {!user && (
+                <>
+                  <Field label={t("co_guestName")}>
+                    <Input
+                      autoComplete="name"
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      onBlur={() => setGuestNameTouched(true)}
+                      placeholder={t("co_guestName")}
+                      aria-invalid={guestNameTouched && !guestNameValid}
+                    />
+                    <p className="mt-1 text-xs font-semibold text-muted dark:text-nightmuted">{t("co_guestNameHint")}</p>
+                  </Field>
+                  {guestNameTouched && !guestNameValid && (
+                    <p role="alert" className="-mt-3 text-sm font-semibold text-red-700 dark:text-red-300">{t("co_guestNameInvalid")}</p>
+                  )}
+                </>
+              )}
               <Field label={t("co_phone")}>
                 <Input
                   type="tel"
@@ -537,22 +562,17 @@ export function CartDrawer() {
                   {placeError}
                 </p>
               )}
-              {!user ? (
-                <div className="rounded-2xl border border-line bg-cream px-4 py-4 text-center dark:border-nightline dark:bg-white/5">
-                  <p className="font-display font-bold text-ink dark:text-paper">{t("cartLoginRequired")}</p>
-                  <p className="mt-1 text-sm text-muted dark:text-nightmuted">{t("cartLoginHint")}</p>
-                  <LinkButton to="/login" onClick={closeCart} className="mt-3 w-full">{t("login")}</LinkButton>
-                </div>
-              ) : (
+              {(
                 <Button
                   className="w-full"
                   size="lg"
                   loading={placing}
-                  disabled={lines.length === 0 || revalidating || !addressValid || !phoneValid}
+                  disabled={lines.length === 0 || revalidating || !addressValid || !phoneValid || !guestNameValid}
                   onClick={() => {
                     if (!addressValid) setAddressTouched(true);
                     if (!phoneValid) setPhoneTouched(true);
-                    if (!addressValid || !phoneValid) return;
+                    if (!guestNameValid) setGuestNameTouched(true);
+                    if (!addressValid || !phoneValid || !guestNameValid) return;
                     placeOrder();
                   }}
                 >

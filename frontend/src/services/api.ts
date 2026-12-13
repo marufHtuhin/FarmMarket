@@ -835,6 +835,7 @@ export const ordersApi = {
     delivery_address: string;
     delivery_zone: "dhaka" | "outside";
     phone: string;
+    guest_name?: string;
   }) =>
     api
       .post<{

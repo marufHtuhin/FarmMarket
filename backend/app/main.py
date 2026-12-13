@@ -30,7 +30,7 @@ from .services.datasources import synthetic
 from .services.delivery_fee import cart_weight_kg, delivery_fee_for
 from .services.matching import calculate_match
 from .services import price_labels as _price_labels
-from .services.rate_limit import login_limiter, register_limiter, forgot_limiter, verify_limiter, track_limiter
+from .services.rate_limit import login_limiter, register_limiter, forgot_limiter, verify_limiter, track_limiter, guest_checkout_limiter
 from .services.scheduler import start_scheduler, stop_scheduler
 
 load_dotenv()
@@ -1317,7 +1317,7 @@ def place_order(data:schemas.OrderIn,db:Session=Depends(get_db),user=Depends(req
     return {"message":"Order placed","order_id":order.id,"total_amount":order.total_amount}
 
 @app.post("/api/v1/orders/checkout")
-def checkout(data: schemas.CheckoutIn, db: Session = Depends(get_db), user=Depends(require_role("buyer"))):
+def checkout(data: schemas.CheckoutIn, request: Request, db: Session = Depends(get_db), user=Depends(get_optional_user)):
     """One cart checkout: one order per line, one delivery fee.
 
     The fee is computed HERE from delivery_zone + the LIVE cart weight
@@ -1329,6 +1329,18 @@ def checkout(data: schemas.CheckoutIn, db: Session = Depends(get_db), user=Depen
     the whole checkout is atomic: any line failing (sold out, own
     product) rolls every line back.
     """
+    # v7.43 guest checkout: no JWT = guest order (name + phone identify
+    # the buyer; /track works with order id + phone). A signed-in user
+    # must still be a buyer — other roles keep the old 403.
+    guest_name = (data.guest_name or "").strip()
+    if user is not None and user.role != "buyer":
+        raise HTTPException(403, "Only buyers can place orders")
+    if user is None:
+        if len(guest_name) < 2:
+            raise HTTPException(422, "Guest name is required")
+        if not guest_checkout_limiter.allow(f"{_client_ip(request)}:{data.phone}"):
+            raise HTTPException(429, "Too many guest orders; please wait a minute and try again")
+    buyer_name = user.name if user else guest_name
     # Merge duplicate lines for the same product (the cart never sends
     # them, but a hand-built request could double-decrement stock).
     merged: dict[int, float] = {}
@@ -1343,7 +1355,7 @@ def checkout(data: schemas.CheckoutIn, db: Session = Depends(get_db), user=Depen
             p = db.query(models.Product).filter_by(id=product_id).with_for_update().first()
             if not p or p.status != "available":
                 raise HTTPException(404, "Product unavailable")
-            if p.farmer_id == user.id:
+            if user is not None and p.farmer_id == user.id:
                 raise HTTPException(400, "Cannot buy your own product")
             stock_update = db.execute(
                 update(models.Product)
@@ -1365,7 +1377,9 @@ def checkout(data: schemas.CheckoutIn, db: Session = Depends(get_db), user=Depen
             subtotal += line_total
             weight_lines.append((quantity, p.unit))
             order = models.Order(
-                buyer_id=user.id, farmer_id=p.farmer_id, product_id=p.id,
+                buyer_id=user.id if user else None,
+                guest_name=None if user else guest_name,
+                farmer_id=p.farmer_id, product_id=p.id,
                 quantity=quantity, unit_price=p.price_per_unit,
                 total_amount=line_total, delivery_address=data.delivery_address,
                 payment_method="cod", phone=data.phone,
@@ -1384,9 +1398,10 @@ def checkout(data: schemas.CheckoutIn, db: Session = Depends(get_db), user=Depen
         for o in orders:
             p = db.query(models.Product).filter_by(id=o.product_id).first()
             db.add(models.Notification(user_id=o.farmer_id, title="নতুন অর্ডার",
-                message=f"অর্ডার #{o.id}: {user.name} {qty_bn(o.quantity)} {unit_bn(p.unit)} {p.name} অর্ডার করেছেন।"))
-            db.add(models.Notification(user_id=user.id, title="অর্ডার সফল হয়েছে",
-                message=f"অর্ডার #{o.id}: {qty_bn(o.quantity)} {unit_bn(p.unit)} {p.name} অর্ডার করা হয়েছে।"))
+                message=f"অর্ডার #{o.id}: {buyer_name} {qty_bn(o.quantity)} {unit_bn(p.unit)} {p.name} অর্ডার করেছেন।"))
+            if user is not None:
+                db.add(models.Notification(user_id=user.id, title="অর্ডার সফল হয়েছে",
+                    message=f"অর্ডার #{o.id}: {qty_bn(o.quantity)} {unit_bn(p.unit)} {p.name} অর্ডার করা হয়েছে।"))
         db.commit()
     except HTTPException:
         db.rollback()

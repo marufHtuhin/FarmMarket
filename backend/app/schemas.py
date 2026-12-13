@@ -141,6 +141,8 @@ class CheckoutIn(BaseModel):
     delivery_address: str = Field(min_length=5, max_length=500)
     delivery_zone: Literal["dhaka", "outside"]
     phone: str = Field(max_length=30)
+    # Required for guest checkout (no JWT); ignored for signed-in buyers.
+    guest_name: str | None = Field(default=None, max_length=120)
 
     @field_validator("delivery_address")
     @classmethod

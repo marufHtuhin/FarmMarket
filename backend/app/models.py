@@ -75,7 +75,9 @@ class Demand(Base):
 class Order(Base):
     __tablename__ = "orders"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    buyer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # NULL for guest checkout (v7.43): guest_name + phone identify the buyer.
+    buyer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    guest_name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     farmer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     quantity: Mapped[float] = mapped_column(Float)

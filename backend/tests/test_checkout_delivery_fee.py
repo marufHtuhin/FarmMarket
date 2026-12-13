@@ -220,7 +220,7 @@ def test_v7_migration_adds_columns_and_backfills_bangla_names(tmp_path):
     assert {"phone", "delivery_zone", "checkout_id"} <= cols
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert version == "e5f6a7b8c9d0"
+        assert version == "f6a7b8c9d0e1"  # v7.43 guest checkout head
         row = conn.execute(text("SELECT name, description FROM products WHERE name = 'চাল'")).fetchone()
         assert row is not None
         assert "Illustrative demo listing" not in row[1]

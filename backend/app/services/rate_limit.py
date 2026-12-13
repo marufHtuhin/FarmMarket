@@ -62,6 +62,9 @@ track_limiter = RateLimiter(limit=30)
 # the key is the user id, not the IP — a shared classroom/devtunnel IP
 # must not let one user exhaust another's resends).
 resend_limiter = RateLimiter(limit=5)
+# Guest checkout is unauthenticated: 5/min per IP+phone caps order spam
+# while a real guest placing one order never notices.
+guest_checkout_limiter = RateLimiter(limit=5)
 
 
 def reset_auth_limiters() -> None:
@@ -71,6 +74,7 @@ def reset_auth_limiters() -> None:
     verify_limiter.reset()
     resend_limiter.reset()
     track_limiter.reset()
+    guest_checkout_limiter.reset()
 
 
 def reset_message_limiter() -> None:

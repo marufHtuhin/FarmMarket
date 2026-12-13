@@ -114,11 +114,11 @@ def test_seed_created_db_recovers_via_documented_path(tmp_path):
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
     assert "CircularDependencyError" not in upgrade.stdout + upgrade.stderr
-    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    assert "f6a7b8c9d0e1" in _current_revision(db_path)  # v7.43 head
     # Re-running the upgrade is a no-op, not a second crash.
     again = _alembic(db_path, "upgrade", "head")
     assert again.returncode == 0, again.stdout + again.stderr
-    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    assert "f6a7b8c9d0e1" in _current_revision(db_path)  # v7.43 head
 
 
 def test_v7_rename_scopes_to_demo_rows_only(tmp_path):
@@ -144,7 +144,7 @@ def test_fresh_migration_built_db_upgrades_cleanly(tmp_path):
     db_path = tmp_path / "fresh.db"
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    assert "f6a7b8c9d0e1" in _current_revision(db_path)  # v7.43 head
     cols = {c["name"] for c in inspect(create_engine(f"sqlite:///{db_path}")).get_columns("orders")}
     assert {"payment_method", "phone", "delivery_zone", "checkout_id"} <= cols
 
@@ -175,7 +175,7 @@ def test_resume_after_partial_ddl_failure(tmp_path):
     engine.dispose()
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    assert "f6a7b8c9d0e1" in _current_revision(db_path)  # v7.43 head
     again = _alembic(db_path, "upgrade", "head")
     assert again.returncode == 0, again.stdout + again.stderr
     cols = {c["name"] for c in inspect(
@@ -207,7 +207,7 @@ def test_v742_repairs_wrong_table_deleted_at(tmp_path):
     engine.dispose()
     upgrade = _alembic(db_path, "upgrade", "head")
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert "e5f6a7b8c9d0" in _current_revision(db_path)
+    assert "f6a7b8c9d0e1" in _current_revision(db_path)  # v7.43 head
     insp = inspect(create_engine(f"sqlite:///{db_path}"))
     assert "deleted_at" in {c["name"] for c in insp.get_columns("chat_messages")}
     assert "deleted_at" not in {c["name"] for c in insp.get_columns("products")}

@@ -100,4 +100,4 @@ def test_payment_method_migration_adds_column(tmp_path):
     from sqlalchemy import text
     with create_engine(f"sqlite:///{db_path}").connect() as conn:
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert version == "e5f6a7b8c9d0"
+    assert version == "f6a7b8c9d0e1"  # v7.43 head

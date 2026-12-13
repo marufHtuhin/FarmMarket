@@ -110,7 +110,7 @@ def my_deliveries(db: Session = Depends(get_db), user=Depends(require_role("tran
                      selectinload(models.Order.farmer))
             .order_by(models.Order.created_at.desc()).all())
     return [{"order_id": o.id, "product_id": o.product_id, "product_name": o.product.name,
-             "buyer_id": o.buyer_id, "buyer_name": o.buyer.name,
+             "buyer_id": o.buyer_id, "buyer_name": o.buyer.name if o.buyer else (o.guest_name or "Guest"),
              "farmer_id": o.farmer_id, "farmer_name": o.farmer.name,
              "district": o.product.district, "quantity": o.quantity,
              "unit": o.product.unit, "status": o.status,
@@ -162,8 +162,9 @@ def update_delivery(order_id: int, data: schemas.DeliveryUpdateIn,
         # 5 Dec notification appeared for anyone. The buyer waiting for
         # the parcel and the farmer closing the sale both hear it, in
         # Bangla like every other notification template.
-        db.add(models.Notification(user_id=o.buyer_id, title="ডেলিভারি সম্পন্ন হয়েছে",
-                 message=f"অর্ডার #{o.id}: {o.product.name} এর ডেলিভারি সম্পন্ন হয়েছে।"))
+        if o.buyer_id is not None:  # guest orders have no account to notify
+            db.add(models.Notification(user_id=o.buyer_id, title="ডেলিভারি সম্পন্ন হয়েছে",
+                     message=f"অর্ডার #{o.id}: {o.product.name} এর ডেলিভারি সম্পন্ন হয়েছে।"))
         db.add(models.Notification(user_id=o.farmer_id, title="ডেলিভারি সম্পন্ন হয়েছে",
                  message=f"অর্ডার #{o.id}: {o.product.name} এর ডেলিভারি সম্পন্ন হয়েছে।"))
     db.commit()

@@ -3211,3 +3211,20 @@ fresh DBs + new migration e5f6a7b8c9d0 repairing the live state
 products.deleted_at if present; inspector-guarded, plain ALTER on
 TiDB). No manual SQL — container-start alembic upgrade head repairs
 it. Regression test simulates the broken live state.
+
+## v7.43 — guest checkout (13 Dec 2026)
+
+- **Guest purchase:** login charai order kora jay. Cart drawer checkout-e
+  guest-er jonno naam field (Bangla/EN), phone + address + zone ager
+  motoi, COD only, fee server-side Dhaka ৳70 / baire ৳120 + weight.
+  Confirmation-e order number + /track nirdeshona (order id + phone).
+- **Backend:** POST /orders/checkout optional-auth; guest order-e
+  buyer_id NULL, guest_name + phone identity. Signed-in non-buyer
+  ekhono 403. Guest rate limit 5/min IP+phone. Farmer notification-e
+  guest-er naam ashe; guest-er account nai bole buyer notification nai.
+- **Migration REQUIRED:** f6a7b8c9d0e1 (orders.guest_name add,
+  buyer_id nullable; inspector-guarded idempotent, TiDB plain ALTER).
+  Container start-e `alembic upgrade head` auto cholbe, backend
+  restart mandatory. Data touch kore na.
+- **Limit:** guest-er order history nai — track sudhu order id + phone
+  diye. Account khulle ager guest order account-e jog hobe na.
