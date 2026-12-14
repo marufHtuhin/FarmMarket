@@ -265,15 +265,27 @@ describe("Cart checkout", () => {
     fireEvent.change(screen.getByPlaceholderText("e.g. 01712345678"), { target: { value: "01712345678" } });
   }
 
-  it("shows a sign-in prompt when logged out and never calls the API", () => {
+  it("v7.43: guest checkout when logged out — name + phone, no sign-in prompt", async () => {
     seedCart([{ product: product(), qty: 1 }]);
     renderWithProviders(<CartButton />);
     fireEvent.click(screen.getByRole("button", { name: "Cart" }));
     fireEvent.click(screen.getByRole("button", { name: "Checkout" }));
-    expect(screen.getByText("Sign in to place your order")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Login" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Place order" })).not.toBeInTheDocument();
-    expect(mockedCheckout).not.toHaveBeenCalled();
+    // Guest flow replaces the old sign-in prompt.
+    expect(screen.queryByText("Sign in to place your order")).not.toBeInTheDocument();
+    expect(screen.getByText("Order without an account — just your name and mobile number.")).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Your name"), { target: { value: "Guest Buyer" } });
+    fillCheckout();
+    const place = screen.getByRole("button", { name: "Place order" });
+    await waitFor(() => expect(place).toBeEnabled());
+    fireEvent.click(place);
+    await waitFor(() => expect(mockedCheckout).toHaveBeenCalledTimes(1));
+    expect(mockedCheckout).toHaveBeenCalledWith({
+      lines: [{ product_id: 3, quantity: 1 }],
+      delivery_address: "Mirpur-2, Dhaka",
+      delivery_zone: "dhaka",
+      phone: "01712345678",
+      guest_name: "Guest Buyer",
+    });
   });
 
   it("v7: one atomic checkout for all lines, COD only, one delivery fee, cart cleared", async () => {

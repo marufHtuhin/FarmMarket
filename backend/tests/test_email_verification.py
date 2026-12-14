@@ -295,9 +295,9 @@ def test_migration_applies_on_fresh_db(tmp_path):
     assert "email_verified" in cols
     order_cols = {row[1] for row in con.execute("PRAGMA table_info(orders)")}
     assert {"delivery_partner_id", "tracking_id", "delivery_fee", "payment_method",
-            "phone", "delivery_zone", "checkout_id"} <= order_cols
+            "phone", "delivery_zone", "checkout_id", "guest_name"} <= order_cols
     assert con.execute(
-        "SELECT version_num FROM alembic_version").fetchone()[0] == "e5f6a7b8c9d0"
+        "SELECT version_num FROM alembic_version").fetchone()[0] == "f6a7b8c9d0e1"  # v7.43 guest checkout head
     con.close()
 
 
