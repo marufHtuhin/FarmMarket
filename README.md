@@ -73,6 +73,8 @@ server wakes up. Seeded demo accounts are listed in
   (28 seeded products with real photos).
 - Per-account cart with cash-on-delivery (COD) checkout; delivery fee
   ৳70 inside Dhaka / ৳120 outside (up to 5 kg, +৳5/kg after).
+  Guests can also check out with name, phone and address — no login
+  needed — and track the order by order ID + phone.
 - Make offers on listings; place direct orders; publish demands.
 - Message farmers in-app about listings, offers and orders (no phone
   numbers are shown — chat only).
@@ -285,25 +287,37 @@ public demo credentials — change/remove them before deployment.
 
 ## 🎬 Demo Script (for judges)
 
+> On the **live site** you need no account to try the core flow: browse,
+> add to cart, and check out as a guest (name, phone, address, COD), then
+> track by order ID + phone. The demo logins below (`Demo123!`) are for a
+> **local seed** (`python seed_demo.py`); live demo passwords were rotated
+> for security and are available on request — or register your own
+> farmer/buyer account on the live site in under a minute.
+
 1. **Toggle Bangla** — open the web app, switch between বাংলা and English, and
    browse the seeded marketplace (28 listings with real photos).
-2. **Offer + order** — log in as the buyer (`buyer@farmmarket.demo` /
-   `Demo123!`), open a listing and make an offer.
-3. **Farmer accepts + assigns** — log in as the farmer
-   (`farmer@farmmarket.demo` / `Demo123!`), accept the offer from Offers
-   (an order is created), open the order and assign the demo transporter.
-4. **Transporter delivers** — log in as the transporter
-   (`transporter@farmmarket.demo` / `Demo123!`), open Deliveries and move the
-   order through picked up → in transit → delivered with a proof note.
-5. **Digital Twin + QR** — as the farmer, create a batch on the Batches page,
+2. **Guest checkout (live, no login)** — add a product to the cart, check
+   out with name, phone and address (COD, ৳70 inside Dhaka), then open
+   Track and look the order up by order ID + phone.
+3. **Offer + order** — log in as the buyer (`buyer@farmmarket.demo` /
+   `Demo123!`, local seed), open a listing and make an offer.
+4. **Farmer accepts + assigns** — log in as the farmer
+   (`farmer@farmmarket.demo` / `Demo123!`, local seed), accept the offer
+   from Offers (an order is created), open the order and assign the demo
+   transporter.
+5. **Transporter delivers** — log in as the transporter
+   (`transporter@farmmarket.demo` / `Demo123!`, local seed), open
+   Deliveries and move the order through picked up → in transit →
+   delivered with a proof note.
+6. **Digital Twin + QR** — as the farmer, create a batch on the Batches page,
    then run `python scripts/simulate_sensors.py --batch-code FM-... --seal`
    for SIMULATED cold-chain readings. Scan the batch QR (or open
    `/verify/FM-...`) to see the public verification page with the SIMULATED
    badge and the intact hash chain.
-6. **Live prices + assistant** — open বাজারদর for live division prices
+7. **Live prices + assistant** — open বাজারদর for live division prices
    (source + date shown), then ask Krishi Bondhu a price question in
    Bangla or English (template mode without an OpenRouter key).
-7. **Logistics optimisation** — open Logistics, run an OR-Tools optimisation
+8. **Logistics optimisation** — open Logistics, run an OR-Tools optimisation
    (if installed) and compare it with the heuristic baseline on the map.
 
 ## 🔌 API Overview
